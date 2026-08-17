@@ -23,7 +23,7 @@ covers the conservative agent. The revived conservative-crawling agent above has
 evaluated here.
 
 **Reference opponents.** Two trained agents serve as fixed benchmarks: a **CFR** agent
-(counterfactual-regret model, checkpoint v32x4) and an **NFSP** agent (neural fictitious self-play,
+(counterfactual-regret model, checkpoint V3.2x4) and an **NFSP** agent (neural fictitious self-play,
 evaluated with its greedy policy, which is stronger than its sampling policy).
 
 **Metric.** Whole-game win-rate. In 1v1 this is the head-to-head win-rate; in 4-player free-for-all
@@ -34,10 +34,11 @@ given as ±SE or in units of σ.
 **Rule sets.** "Standard" = 24-card deck, no jokers. "Pro" = 32-card deck with one joker, four blanks,
 and common cards (approximated as a fixed two).
 
-**Eval harnesses** (in `scratch/`, gitignored): `config_eval.py` (Bayesian-agent configs vs self or CFR, 1v1),
-`perun_eval.py` (Bayesian agent vs NFSP across standard/pro × 1v1/4p), `dazhbog_eval.py` (conservative agent
-vs self/CFR/Bayesian agent), `opening_profile.py` and `cliff_probe.py` (descriptive opening profiles),
-`joker_attr_probe.py` and `validate_conditional.py` (probability-layer validation).
+**Eval harnesses.** The scripts behind Sections 1 and 2 were not preserved: `config_eval.py` (Bayesian-agent
+configs vs self or CFR, 1v1), `perun_eval.py` (Bayesian agent vs NFSP across standard/pro × 1v1/4p),
+`dazhbog_eval.py` (conservative agent vs self/CFR/Bayesian agent), `opening_profile.py` and `cliff_probe.py`
+(descriptive opening profiles), and `validate_conditional.py` (probability-layer
+validation).
 
 ---
 
@@ -109,45 +110,7 @@ strongest form, only 1–2σ).
 The durable lesson is that the agent's mid-round raise and check-vs-bet logic is sensitive and co-tuned,
 so reshaping bet selection globally perturbs it.
 
-### 1.4 Multiplayer joker attribution (correctness)
-
-**Defect.** When estimating P(s | B), the conditional drew all opponents' unknown cards as one pool and
-counted *every* joker in that pool as a wild usable by the conditioning bet B. By the rules only the
-bettor's own jokers (plus common jokers) may fill B, so in games with ≥2 opponents and a joker in the
-deck this let B borrow a joker actually held by a different opponent, inflating P(B).
-
-**Correction.** B now uses only the bettor's own jokers plus common. Because the draw is pooled, the
-bettor's share of the pooled jokers is marginalized analytically — hypergeometrically over which of the
-k pooled cards are the bettor's n_b — which is exact and adds no sampling variance. Real cards continue
-to pool across all players (a set exists from all cards on the table, which is correct). The heads-up
-case (n_b = k) and the jokerless case reduce exactly to the previous pooled computation, so the change
-is a no-op for the 24-card deck and for all heads-up play, affecting only ≥3-player pro games.
-
-**Magnitude.** On an exact brute-force case (bettor holding 2 of 3 opponent cards, B = a pair), the old
-pooling inflated P(B) by 14.8% and shifted the conditional P(s | B) by ≈ 0.09 absolute (≈ 15% relative);
-the error grows as the bettor's share of the pool shrinks.
-
-**Validation.** The corrected output matches an independent per-opponent brute-force oracle exactly, the
-heads-up enumeration path is exact (error 0.00e+00), and the disabled-conditional parity is preserved. A
-secondary issue — the analytic fractional weights starved the sampler's positive-count stopping rule,
-inflating worst-case multiplayer latency — was fixed by separating an integer support count (for the
-stop rule) from the fractional weight sum (for the estimate), restoring prior latency.
-
-**Win-rate effect.** Measured by an A/B (pooled vs corrected, n = 3000 per cell, 32-card deck):
-
-| setting | pooled | corrected | Δ |
-|---|---|---|---|
-| pro 4-player (affected) | 0.411 | 0.393 | −0.018 (≈ 1.4σ) |
-| pro 1v1 (no-op control) | 0.521 | 0.511 | −0.010 (≈ 0.8σ) |
-
-The heads-up control is a no-op for the fix, yet still differs by −0.010 from RNG alone (the runs are
-unpaired and the policy is stochastic); this sets the noise floor, and the 4-player Δ barely exceeds it.
-The correction is therefore win-rate-neutral — a correctness change, not a performance lever. The old
-pooling had mildly inflated P(B) and so slightly over-trusted opponent bets; removing it costs nothing
-measurable. (The blend weight `LAM_OPP` was tuned under the biased probabilities, so a small re-tune
-specific to ≥3-player pro games is possible but not expected to matter.)
-
-### 1.5 Cumulative effect vs the original agent
+### 1.4 Cumulative effect vs the original agent
 
 A head-to-head self-play comparison (24-card, 1v1, n = 4000, ±0.0079 SE) against the original agent
 (no conditional; original constants `alpha 3, check_mult 1.2, check_exp 3`) decomposes the total
@@ -163,7 +126,7 @@ The current agent beats the original 72.0% head-to-head in 24-card 1v1. The cons
 largest single contributor, the opponent-conditional adds a clear ≈ 5 points, and the second conditional
 is neutral in 1v1 (consistent with its gain being confined to 4-player FFA).
 
-### 1.6 Parameter re-sweep and exploitability consideration
+### 1.5 Parameter re-sweep and exploitability consideration
 
 After the changes above, the five tunable constants were re-swept one at a time around the current
 configuration (`LAM_OPP 0.75`, `alpha 4`, `beta 2`, `check_mult 1.5`, `check_exp 4`, `LAM_SECOND 1.0`).
@@ -208,16 +171,6 @@ gain, and `alpha 4.5`'s small fixed-opponent edge is outweighed by its likely ex
 intended opponents (humans). More generally, parameter changes that improve fixed-opponent win-rate by
 making play sharper or less cautious should be treated with suspicion, as the benchmarks price only their
 upside.
-
-### 1.7 Computational cost
-
-Per-decision cost is dominated by the conditional estimate, which is bounded by a draw cap of ≈ 100k
-hands on both the exact-enumeration and sampling paths. Worst-case multiplayer cost is ≈ 140–180 ms
-locally, and the 32-card deck is no more expensive than the 24-card deck (the cap binds first). The
-second-meaningful-bet conditional adds one more such estimate, roughly doubling the conditional cost in
-mid/late-game multiplayer decisions where a second meaningful bet exists (the opening and first response
-are unaffected). A possible safeguard, not yet implemented, is a wall-clock budget inside the conditional
-that returns no estimate — degrading to hand-only play — before approaching any deadline.
 
 ---
 

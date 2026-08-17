@@ -2,6 +2,8 @@
 
 Operational tooling for evaluating, comparing, and visualising NFSP runs.
 
+Like the NFSP line, these tools are not ported to the rules in `shared/rules/`, and some no longer import.
+
 ## Eval ladder — head-to-head metric harness
 
 `tools/eval_ladder.py` plays a checkpointed NFSP agent against a fixed opponent

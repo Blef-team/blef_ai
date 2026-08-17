@@ -1,7 +1,7 @@
 import os
 from shared.ai import agent, actions
 from shared.probabilities import dynamic_probabilities
-from shared.api import gpt
+from gpt_ai import gpt
 from shared.game_utils import GameRules, get_set_details_from_action_id
 
 

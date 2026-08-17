@@ -1,8 +1,8 @@
 """24-card Blef existence-probability kernel (no jokers / no blanks).
 
 Specialized, fast, closed-form (hypergeometric) reimplementation of the claim-
-existence probabilities, verified bit-exact against the general-but-slow oracle
-`shared.probabilities.dynamic_probabilities`. This is the foundation the action
+existence probabilities, verified against the rules layer's closed form
+`shared.rules.probabilities._closed_form`. This is the foundation the action
 abstraction consumes:
 
   prob_vector(known_cards, draws) -> P(claim i exists), 88-vector
@@ -256,9 +256,8 @@ def _verify():
     ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     if ROOT not in sys.path:
         sys.path.insert(0, ROOT)
-    from shared.probabilities.dynamic_probabilities import calculate_prob
+    from shared.rules.probabilities import _closed_form
     rng = np.random.default_rng(7)
-    rules = {"deck_size": 24, "jokers": 0, "blanks": 0}
     worst = 0.0
     nbad = 0
     NTRIAL = 3000
@@ -269,8 +268,7 @@ def _verify():
         mine = deal[:k]
         draws = T - k                              # opponents' cards from the unseen pool
         mine_vc = [(int(c) // 4, int(c) % 4) for c in mine]
-        ref = np.array([calculate_prob(aid, mine_vc, [], [], draws, rules, True)
-                        for aid in range(88)])
+        ref = np.array(_closed_form(24, tuple(mine_vc), draws, 0)[0])
         got = prob_vector(mine.tolist(), draws)
         d = float(np.max(np.abs(ref - got)))
         worst = max(worst, d)
@@ -311,7 +309,7 @@ def _summary():
 
 if __name__ == "__main__":
     n, nbad, worst = _verify()
-    print(f"verification vs dynamic_probabilities: {n} random (hand, draws) x 88 claims")
+    print(f"verification vs the rules layer's closed form: {n} random (hand, draws) x 88 claims")
     print(f"  mismatches (>1e-9): {nbad}   max abs diff: {worst:.2e}")
     print("  VERDICT:", "EXACT MATCH" if nbad == 0 else "MISMATCH")
     _summary()

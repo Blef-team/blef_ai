@@ -275,6 +275,8 @@ The deployment file `strategy.npz` contains only non-checking infosets — at lo
 
 ## Evaluation & analytics
 
+The whole-game harnesses in `analysis/` are not ported to the rules in `shared/rules/`: `cfr_vs_cfr_games.py`, `cfr_vs_nfsp.py`, `cfr_vs_nfsp_games.py`, `diagnose_games.py`, `eval3p_ab.py`, `eval3p_vs_ext.py`, `eval3p_wg_ab.py`, `eval3p_wholegame.py` (with `eval3p_wholegame_run.py`, which runs it) and `h2h_persetup_mc.py` import `shared.api.simpleschema_local_manager`, which no longer exists.
+
 Evaluation is key to informed development of the algorithm. The canonical metric for CFR is **exploitability** — how much an optimal opponent can win against the trained agent. Computing the exact exploitability (full best response) is tractable for the first few rounds but explodes in cost beyond ~round 4, so we use a more scalable proxy.
 
 Along each setup's outputs, there's a training metadata file (`metadata.csv`), which notes:
