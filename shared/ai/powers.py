@@ -18,7 +18,6 @@ from shared.ai.weights import normalise
 from shared.rules import moves, state
 
 JOKER_GAIN = 0.12          # existence a joker must buy before it is worth loading
-JOKER_MAX_LOAD = 2         # jokers considered for one guess
 REPEAT_MULT = 1.2          # repeat-vs-check appetite (higher -> repeat more)
 ORACLE_UNCERTAINTY = 0.2   # min(p, 1-p) above which a verdict is worth buying
 THRIFT = 1.0               # how sharply a bought power's price raises its threshold
@@ -58,13 +57,13 @@ def consult_oracle(table, rules, p_standing, threshold=ORACLE_UNCERTAINTY, thrif
     return uncertainty > threshold * cost_factor(table, "oracles", thrift)
 
 
-def joker_ceiling(table, rules, max_load=JOKER_MAX_LOAD):
+def joker_ceiling(table, rules, max_load=moves.MAX_JOKERS_PER_GUESS):
     """The most jokers worth weighing: what could be paid for, capped. A belief about
     loading a joker this seat cannot buy is work for nothing."""
     return max(0, min(max_load, state.available(table, rules, "jokers")))
 
 
-def joker_load(table, rules, success_at, gain=JOKER_GAIN, thrift=THRIFT, max_load=JOKER_MAX_LOAD):
+def joker_load(table, rules, success_at, gain=JOKER_GAIN, thrift=THRIFT, max_load=moves.MAX_JOKERS_PER_GUESS):
     """How many jokers to load onto the guess we are about to make.
 
     `success_at(j)` gives the expected existence of the bet we would choose with

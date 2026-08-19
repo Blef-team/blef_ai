@@ -8,7 +8,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conservative_ai.agent import ConservativeAgent  # noqa: E402
 from conservative_bayesian_ai.agent import ConservativeBayesianAgent  # noqa: E402
 from conservative_crawling_ai.agent import ConservativeCrawlingAgent  # noqa: E402
-from shared.rules import probabilities as probs, sets, state  # noqa: E402
+from shared.rules import moves, probabilities as probs, sets, state  # noqa: E402
+from tests.fixtures_hung_states import TWO_JOKERS_IN_HAND  # noqa: E402
 from tests.test_rules_state import active, bet, oracle, passive, repeat  # noqa: E402
 
 AGENTS = (ConservativeAgent, ConservativeCrawlingAgent, ConservativeBayesianAgent)
@@ -39,7 +40,7 @@ def state_of(history=(), rules=None, hands=None, players=None, common=(), cp="me
 SCENARIOS = {
     "opening": state_of(),
     "a plain guess stands": state_of([bet("them", 6)]),
-    "a jokered branch stands": state_of([bet("them", 6), bet("them", 40, jokers=2)],
+    "a jokered branch stands": state_of([bet("them", 6), bet("them", 40, jokers=1)],
                                         rules={"jokers": 2}),
     "a guess was annulled": state_of([bet("them", 6), bet("me", 20), oracle("them", False)]),
     "a verdict says it exists": state_of([bet("them", 6), oracle("me", True)]),
@@ -240,16 +241,24 @@ class TestJoker(unittest.TestCase):
                      if move["final_action"]["kind"] == "bet"]
             self.assertTrue(any(loads), agent.__name__)
             for staged in loads:
-                self.assertLessEqual(len(staged), 2, agent.__name__)
+                # Two in hand, but a guess carries one — and the engine rejects
+                # the whole turn for more, silently, since the move is dispatched
+                # fire-and-forget. Read the bound from the rules rather than
+                # repeating it, so the two cannot drift apart again.
+                self.assertLessEqual(len(staged), moves.MAX_JOKERS_PER_GUESS, agent.__name__)
                 for entry in staged:
                     self.assertEqual(entry["kind"], "joker_load")
                     self.assertIn(entry["card_id"], (5, 6), agent.__name__)
 
-    def test_never_stages_more_jokers_than_it_holds(self):
-        game_state = powered_state({"jokers": 2}, [active(5, CC.OPEN_UNUSED_JOKER)], [bet("them", 6)])
+    def test_the_state_that_hung_a_live_game_stays_legal(self):
+        # Two jokers in hand and a ladder that made a second look worth loading.
+        # The agent is stochastic, so one draw proves nothing — and the failure
+        # is invisible in play, since the move is dispatched fire-and-forget and
+        # the seat just stops moving.
         for agent in AGENTS:
-            for move in moves_made(agent, game_state):
-                self.assertLessEqual(len(move["sub_actions"]), 1, agent.__name__)
+            worst = max(len(agent.determine_action(TWO_JOKERS_IN_HAND).get("sub_actions") or [])
+                        for _ in range(200))
+            self.assertLessEqual(worst, moves.MAX_JOKERS_PER_GUESS, agent.__name__)
 
     def test_a_bought_joker_carries_no_card(self):
         game_state = powered_state({"jokers": 1, "economy": 1}, [], [bet("them", 6)],

@@ -1,12 +1,17 @@
 """Moves in the shape the engine's /play endpoint takes.
 
-A move is any number of staged joker loads plus one final action. Every final
+A move is one staged joker load at most plus one final action. Every final
 action ends the turn except the oracle, which publishes a verdict and hands the
 turn back to the same player.
 
 Dealt powers name the card being spent; bought ones carry no card id, so an
 economy game's joker loads are bare entries and one entry means one joker.
 """
+
+# A guess instance carries at most this many jokers: the engine's rule
+# (RuleValues.MAX_JOKERS_PER_GUESS), mirrored because the engine refuses the
+# whole turn of a move proposing more.
+MAX_JOKERS_PER_GUESS = 1
 
 
 def _jokers(card_ids, count):

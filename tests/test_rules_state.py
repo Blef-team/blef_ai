@@ -71,7 +71,7 @@ class TestGuessStack(unittest.TestCase):
         self.assertEqual(state.ladder_guess(history).set_id, 4)
 
     def test_ladder_is_none_when_only_branches_stand(self):
-        self.assertIsNone(state.ladder_guess([bet("them", 30, jokers=2)]))
+        self.assertIsNone(state.ladder_guess([bet("them", 30, jokers=1)]))
 
     def test_joker_count_falls_back_to_card_ids(self):
         self.assertEqual(state.joker_count({"joker_card_ids": [1, 2]}), 2)
@@ -113,8 +113,8 @@ class TestVerdictConstraints(unittest.TestCase):
         self.assertEqual(state.verdict_constraints(history), ((FULL_HOUSE_QS_OVER_NINES, 0, True),))
 
     def test_the_wildcards_of_the_answered_guess_travel_with_it(self):
-        history = [bet("them", FULL_HOUSE_QS_OVER_NINES, jokers=2), oracle("me", True)]
-        self.assertEqual(state.verdict_constraints(history), ((FULL_HOUSE_QS_OVER_NINES, 2, True),))
+        history = [bet("them", FULL_HOUSE_QS_OVER_NINES, jokers=1), oracle("me", True)]
+        self.assertEqual(state.verdict_constraints(history), ((FULL_HOUSE_QS_OVER_NINES, 1, True),))
 
     def test_a_refutation_is_kept_as_a_refutation(self):
         history = [bet("them", THREE_QUEENS), oracle("me", False)]
