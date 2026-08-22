@@ -1,44 +1,41 @@
-"""Where a seat sits relative to its team, which decides who has to raise.
+"""Where this seat sits among its opponents.
 
-Teammates seated together act in a block: only the last of them faces an opponent's
-reply, so the earlier ones raise by the minimum and leave the room to the last.
-A player with no team, or with no adjacent teammate, is on their own.
+Teammates seated together act as one player: one member drives the run for a
+whole round and the rest take no turn. A player with no team, or with opponents
+either side, is a run of one.
 """
 
-from typing import NamedTuple
 
-ALONE = "alone"
-FIRST = "first"
-MIDDLE = "middle"
-LAST = "last"
+def opponents_before(game_state, nickname=None):
+    """How many opposing runs act before this side is asked again.
 
+    A claim is only as empty as whatever comes back around. Every run between us
+    and our side's next turn has to raise above it, so a claim that says nothing
+    standing alone can still leave us facing one that says plenty. One at a
+    heads-up table, more as the table grows.
 
-class Seat(NamedTuple):
-    role: str
-    block: int          # allied seats acting in a row, this one included
-    last_ally: str      # the seat that will face the reply (this one, if alone)
-
-
-def read(game_state, nickname=None):
+    A run takes one turn at its driver, so opponents seated together count once and
+    a teammate sitting behind us is not counted at all.
+    """
     players = [p for p in game_state["players"] if int(p["n_cards"]) > 0]
     me = nickname or game_state["cp_nickname"]
     index = next(i for i, p in enumerate(players) if p["nickname"] == me)
+    total = len(players)
+    if total < 2:
+        return 1
     team = players[index]["team"]
-    if team is None:
-        return Seat(ALONE, 1, me)
 
-    ahead = behind = 0
-    for step in range(1, len(players)):
-        if players[(index + step) % len(players)]["team"] != team:
-            break
-        ahead += 1
-    for step in range(1, len(players)):
-        if players[(index - step) % len(players)]["team"] != team:
-            break
-        behind += 1
+    def ours(seat):
+        return seat["nickname"] == me or (team is not None and seat["team"] == team)
 
-    if not ahead and not behind:
-        return Seat(ALONE, 1, me)
-    if behind:
-        return Seat(LAST if not ahead else MIDDLE, 1 + ahead + behind, me)
-    return Seat(FIRST, 1 + ahead, players[(index + ahead) % len(players)]["nickname"])
+    step = 1
+    while step < total and ours(players[(index + step) % total]):
+        step += 1
+    count, previous = 0, None
+    while step < total and not ours(players[(index + step) % total]):
+        their_team = players[(index + step) % total]["team"]
+        if their_team is None or their_team != previous:
+            count += 1
+        previous = their_team
+        step += 1
+    return max(1, count)

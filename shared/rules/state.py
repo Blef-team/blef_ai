@@ -41,10 +41,18 @@ class EventClass:
     SKIP = 5
 
 
+class LostReason:
+    CHECK = 0
+    TIMER = 1
+    LEAVE = 2
+    TRAP = 3
+
+
 class Guess(NamedTuple):
     set_id: int
-    jokers: int
+    jokered: bool
     player: str
+    trapped: bool = False
 
 
 class Table(NamedTuple):
@@ -52,26 +60,20 @@ class Table(NamedTuple):
     check_action_id: int
     known: Tuple[Tuple[int, int], ...]   # (rank, suit) this seat may count towards a set
     unknown: int                         # opponents' passive cards, ranks unknown
-    my_actives: Dict[str, Tuple[int, ...]]  # kind -> ids of unused active cards held
+    my_actives: Dict[str, Tuple[int, ...]]  # kind -> ids of unused active cards this seat may spend
     economy: bool
     amber: int
     prices: Dict[str, int]               # kind -> what its next use costs
-    price_step: int                      # what each use adds to its kind's price
     standing: Optional[Guess]            # target of a check, an oracle or a repeat
     ladder: Optional[Guess]              # the bar a bet has to clear
-    free_repeat: bool                    # repeating the standing guess costs nothing
-    constraints: Tuple[Tuple[int, int, bool], ...]  # (set_id, jokers, holds) per verdict
+    constraints: Tuple[Tuple[int, int, bool], ...]  # (set_id, wildcards, holds) per verdict
     own_claim_under_standing: bool       # a refutation would leave a claim of ours refuted too
 
 
-def joker_count(event) -> int:
-    """Wildcards backing a guess. The count is authoritative in both modes; the
-    card ids are a dealt-mode extra, and empty when the jokers were bought."""
-    if not event:
-        return 0
-    if event.get("joker_count") is not None:
-        return int(event["joker_count"])
-    return len(event.get("joker_card_ids") or [])
+def is_jokered(event) -> bool:
+    """Whether a joker backs a guess. The flag is authoritative in both modes; the
+    card id is a dealt-mode extra, and null when the joker was bought."""
+    return bool(event["jokered"])
 
 
 def surviving_guesses(history):
@@ -90,7 +92,8 @@ def surviving_guesses(history):
 def _as_guess(event):
     if event is None:
         return None
-    return Guess(set_id=int(event["set_id"]), jokers=joker_count(event), player=event["player"])
+    return Guess(set_id=int(event["set_id"]), jokered=is_jokered(event),
+                 player=event["player"], trapped=bool(event["trapped"]))
 
 
 def standing_guess(history):
@@ -99,30 +102,49 @@ def standing_guess(history):
 
 
 def ladder_guess(history):
-    """The most recent surviving guess made without jokers. A jokered guess is a
+    """The most recent surviving guess made without a joker. A jokered guess is a
     branch: checkable and repeatable while it stands, but it binds nobody's bet."""
     for event in reversed(surviving_guesses(history)):
-        if not joker_count(event):
+        if not is_jokered(event):
             return _as_guess(event)
     return None
 
 
+def _sprang_a_trap(history, index):
+    """Whether the claim at `index` is the one a trap ended the round on."""
+    following = history[index + 1:]
+    return (bool(following) and following[0]["type"] == EventClass.LOST
+            and following[0]["reason"] == LostReason.TRAP)
+
+
 def verdict_constraints(history):
-    """Every oracle verdict this round, as tests the true deal has to pass.
+    """Every verdict this round has produced, as tests the true deal has to pass.
 
     A verdict speaks about the cards rather than about the guess, so it goes on
     ruling long after the guess it answered has been raised past or annulled: a
     refuted claim stays false if somebody re-claims it, and a verified one keeps
     vouching for whatever it implies.
+
+    Two things produce one. An oracle, which answers either way. And a trap,
+    which judges the claim made under it the instant it is made — so a claim
+    still sitting in a live round is one the engine has already found to exist.
+    Only that half ever reaches a seat still deciding: a claim it did not find
+    ends the round on the spot, so nobody plays on with it.
     """
     out = []
     for index, event in enumerate(history):
-        if event["type"] != EventClass.ORACLE:
-            continue
-        target = standing_guess(history[:index])
-        if target is None:
-            continue
-        out.append((int(target.set_id), int(target.jokers), bool(event["exists"])))
+        kind = event["type"]
+        if kind == EventClass.ORACLE:
+            target = standing_guess(history[:index])
+            if target is None:
+                continue
+            out.append((int(target.set_id), int(target.jokered), bool(event["exists"])))
+        elif kind in (EventClass.BET, EventClass.REPEAT):
+            answered = standing_guess(history[:index])
+            if answered is None or not answered.trapped:
+                continue
+            claim = _as_guess(event)
+            out.append((int(claim.set_id), int(claim.jokered), not _sprang_a_trap(history, index)))
     return tuple(out)
 
 
@@ -130,13 +152,13 @@ def _implies(first, second, deck_size):
     """Whether every deal holding guess `first` holds `second`: the same set on no
     fewer wildcards, or the same rank needing no more cards of it."""
     if first.set_id == second.set_id:
-        return second.jokers >= first.jokers
+        return second.jokered or not first.jokered
     one, other = sets.set_details(first.set_id, deck_size), sets.set_details(second.set_id, deck_size)
     if one["set_type"] not in sets.OF_A_KIND or other["set_type"] not in sets.OF_A_KIND:
         return False
     return (one["detail_1"] == other["detail_1"]
-            and sets.OF_A_KIND[other["set_type"]] - second.jokers
-            <= sets.OF_A_KIND[one["set_type"]] - first.jokers)
+            and sets.OF_A_KIND[other["set_type"]] - second.jokered
+            <= sets.OF_A_KIND[one["set_type"]] - first.jokered)
 
 
 def own_claim_under_standing(game_state, nickname):
@@ -161,31 +183,30 @@ def own_claim_under_standing(game_state, nickname):
     return beneath.player == nickname or (team is not None and teams[beneath.player] == team)
 
 
-def last_turn_ending_event(history):
-    """Consulting the oracle ends no turn, so it does not count as something that
-    happened between a teammate's guess and the response to it."""
-    for event in reversed(history):
-        if event["type"] != EventClass.ORACLE:
-            return event
-    return None
-
-
 def _teams(players):
     return {p["nickname"]: p["team"] for p in players}
 
 
-def free_ally_repeat(game_state, nickname):
-    """True when the standing guess is a teammate's and nobody has acted since."""
-    history = game_state["history"]
-    stack = surviving_guesses(history)
-    if not stack or stack[-1] is not last_turn_ending_event(history):
-        return False
-    author = stack[-1]["player"]
-    if author == nickname:
-        return False
-    teams = _teams(game_state["players"])
-    team = teams[nickname]
-    return team is not None and teams[author] == team
+def run_members(players, nickname):
+    """The nicknames of the teammates adjacent to `nickname` in turn order,
+    itself included. Mirrors the engine's run_members: a player with no team,
+    or with opponents either side, is a run of one."""
+    ring = [p for p in players if int(p["n_cards"]) > 0]
+    total = len(ring)
+    index = next((i for i, p in enumerate(ring) if p["nickname"] == nickname), None)
+    if index is None:
+        return {nickname}
+    team = ring[index]["team"]
+    if team is None:
+        return {nickname}
+    members = {nickname}
+    for direction in (1, -1):
+        for step in range(1, total):
+            seat = ring[(index + direction * step) % total]
+            if seat["team"] != team:
+                break
+            members.add(seat["nickname"])
+    return members
 
 
 def passive_cards(hand):
@@ -210,7 +231,7 @@ def unused_actives(hand):
 
 
 def is_economy(rules):
-    return int(rules.get("economy", 0)) == 1
+    return bool(rules.get("economy", False))
 
 
 def kind_enabled(rules, kind):
@@ -230,17 +251,22 @@ def read(game_state, nickname=None) -> Table:
 
     known = list(passive_cards(game_state["common_hand"]))
     unknown = 0
-    my_actives = {kind: () for kind in CardClass.UNUSED_BY_KIND}
+    # A run answers through one seat and hands are re-dealt every round, so a
+    # power card held by a member who is not driving would simply be destroyed.
+    # Whoever drives spends the whole run's, which is what the engine allows.
+    run = run_members(players, me)
+    pooled = {kind: [] for kind in CardClass.UNUSED_BY_KIND}
     for hand in game_state["hands"]:
         cards = hand["hand"]
         owner = hand["nickname"]
-        if owner == me:
-            known.extend(passive_cards(cards))
-            my_actives = unused_actives(cards)
-        elif owner in allies:
+        if owner == me or owner in allies:
             known.extend(passive_cards(cards))
         else:
             unknown += passive_count(cards)
+        if owner in run:
+            for kind, ids in unused_actives(cards).items():
+                pooled[kind].extend(ids)
+    my_actives = {kind: tuple(ids) for kind, ids in pooled.items()}
 
     me_player = next(p for p in players if p["nickname"] == me)
     history = game_state["history"]
@@ -253,10 +279,8 @@ def read(game_state, nickname=None) -> Table:
         economy=is_economy(rules),
         amber=int(me_player["amber"]),
         prices=dict(game_state["power_prices"]),
-        price_step=int(game_state["amber_price_step"]),
         standing=standing_guess(history),
         ladder=ladder_guess(history),
-        free_repeat=free_ally_repeat(game_state, me),
         constraints=verdict_constraints(history),
         own_claim_under_standing=own_claim_under_standing(game_state, me),
     )
@@ -269,23 +293,17 @@ def price(table: Table, kind: str) -> int:
     return int(table.prices[kind])
 
 
-def turn_cost(table: Table, kind: str, uses: int) -> int:
-    """Amber a turn buying `uses` of one kind costs, at the table's current price.
-    Each use advances that kind's ladder by a step, so the second is dearer than
-    the first."""
-    if not table.economy or uses <= 0:
-        return 0
-    first = int(table.prices[kind])
-    return uses * first + table.price_step * (uses * (uses - 1)) // 2
+def available(table: Table, rules, kind: str, committed: int = 0) -> int:
+    """How many more uses of a kind this seat could pay for right now. A turn
+    buys each kind at most once, so a bought kind is one use or none.
 
-
-def available(table: Table, rules, kind: str) -> int:
-    """How many more uses of a kind this seat could pay for right now."""
+    `committed` is amber the same turn has already promised elsewhere. A turn's
+    purchases are charged as one all-or-nothing sum, so a kind weighed against
+    the whole purse can be affordable alone and unaffordable beside the rest of
+    its own turn.
+    """
     if not kind_enabled(rules, kind):
         return 0
     if not table.economy:
         return len(table.my_actives.get(kind, ()))
-    uses = 0
-    while turn_cost(table, kind, uses + 1) <= table.amber:
-        uses += 1
-    return uses
+    return int(price(table, kind) <= table.amber - committed)

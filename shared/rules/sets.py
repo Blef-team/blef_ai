@@ -83,6 +83,12 @@ class Anchors(NamedTuple):
 
 
 @lru_cache(maxsize=len(DECK_SIZES))
+def tier_ranges(deck_size: int = DEFAULT_DECK_SIZE):
+    """(first action id, one past the last) for each tier, in seniority order."""
+    return tuple((start, start + width) for _, width, start in _tiers(deck_size)[0])
+
+
+@lru_cache(maxsize=len(DECK_SIZES))
 def anchors(deck_size: int = DEFAULT_DECK_SIZE) -> Anchors:
     ranks, _, _, _ = _layout(deck_size)
     _, total = _tiers(deck_size)

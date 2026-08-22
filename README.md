@@ -13,8 +13,9 @@ The repository includes several agent implementations with different learning an
 - **[conservative_ai/](conservative_ai)** – Rule-based baseline using set probability computations for cautious play.
 - **[conservative_crawling_ai/](conservative_crawling_ai)** – The conservative agent with a generic (hand-unaware) plausibility prior folded into bet selection.
 - **[conservative_bayesian_ai/](conservative_bayesian_ai)** – The conservative agent extended to condition on opponents' bets via Bayesian set-existence probabilities (the strongest rule-based agent).
+- **[conservative_deceptive_ai/](conservative_deceptive_ai)** – The Bayesian agent with a bet floor, a category step in bet selection, and a lying arm that competes with checking and honest betting.
 
-The three conservative agents play one shared turn, [`shared/ai/heuristic.py`](shared/ai/heuristic.py), each through dials of its own.
+The four conservative agents play one shared turn, [`shared/ai/heuristic.py`](shared/ai/heuristic.py), each through dials of its own.
 
 ---
 
@@ -29,7 +30,7 @@ Common logic is centralized in **[shared/](shared)**, including:
 
 The heuristic agents play the rules in `shared/rules/`, and the engine those rules come from is the only engine they talk to.
 
-The trained agents — CFR and NFSP — and the embedding tooling do not run against it. A checkpoint's action space is fixed when it is trained, so a model cannot be pointed at a deck of a different size, and adapting each line means retraining it in an environment that implements these rules. Their test modules are listed in `tests/conftest.py` while that is outstanding.
+A trained agent's action space is fixed when it is trained. CFR plays the engine's standard rules only — the 24-card deck with no powers and no common cards — through `cfr_ai/lambda_function.py`. NFSP and the embedding tooling do not run against the engine: adapting either means retraining it in an environment that implements these rules. Their test modules are listed in `tests/conftest.py` while that is outstanding.
 
 `gpt_ai/` is not ported and is kept as it was: it imports modules that no longer exist.
 

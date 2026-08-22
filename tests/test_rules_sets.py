@@ -1,6 +1,7 @@
 import os
 import sys
 import unittest
+from collections import namedtuple
 from itertools import combinations
 from pathlib import Path
 
@@ -19,9 +20,9 @@ def _engine_decoder():
     the engine's shared package at import time, none of which this needs.
     """
     source = ENGINE_PLAY.read_text(encoding="utf-8")
-    start = source.index("def get_set_details_from_action_id")
+    start = source.index("_SetLayout = namedtuple")
     end = source.index("def check_high_card")
-    namespace = {"combinations": combinations, "RuleValues": type("RuleValues", (), {"DECK_SIZE_DEFAULT": 24})}
+    namespace = {"combinations": combinations, "namedtuple": namedtuple, "RuleValues": type("RuleValues", (), {"DECK_SIZE_DEFAULT": 24})}
     exec(compile(source[start:end], str(ENGINE_PLAY), "exec"), namespace)
     return namespace["get_set_details_from_action_id"]
 

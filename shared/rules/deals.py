@@ -114,7 +114,7 @@ def tallies(deck_size, known, unknown, variants, up_to,
             n_target=5_000, draw_cap=50_000, min_positives=100, batch=5_000, seed=None):
     """How often each set holds across the deals passing each set of constraints.
 
-    `variants` is one or more constraint sets, each a tuple of (set_id, jokers,
+    `variants` is one or more constraint sets, each a tuple of (set_id, wildcards,
     holds) triples; the deals are drawn once and tested against all of them, since
     drawing and counting a deal costs more than asking another question of it. The
     first variant sets the stop rule.

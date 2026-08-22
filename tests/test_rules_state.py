@@ -20,14 +20,14 @@ def active(card_id, cls):
     return {"id": card_id, "class": cls}
 
 
-def bet(player, set_id, jokers=0):
-    return {"type": EventClass.BET, "set_id": set_id, "joker_count": jokers,
-            "joker_card_ids": [], "player": player}
+def bet(player, set_id, jokered=False):
+    return {"type": EventClass.BET, "set_id": set_id, "jokered": jokered,
+            "joker_card_id": None, "trapped": False, "player": player}
 
 
-def repeat(player, set_id, jokers=0):
+def repeat(player, set_id, jokered=False):
     return {"type": EventClass.REPEAT, "set_id": set_id, "card_id": None,
-            "joker_count": jokers, "joker_card_ids": [], "player": player}
+            "jokered": jokered, "joker_card_id": None, "trapped": False, "player": player}
 
 
 def oracle(player, exists):
@@ -37,7 +37,7 @@ def oracle(player, exists):
 def game(history=None, rules=None, hands=None, players=None, **extra):
     base = {
         "cp_nickname": "me",
-        "rules": {"deck_size": 24, "jokers": 0, "repeats": 0, "oracles": 0, "economy": 0},
+        "rules": {"deck_size": 24, "jokers": 0, "repeats": 0, "oracles": 0, "economy": False},
         "players": players or [{"nickname": "me", "n_cards": 2, "team": None, "amber": 0},
                                {"nickname": "them", "n_cards": 2, "team": None, "amber": 0}],
         "hands": hands if hands is not None else [
@@ -46,8 +46,7 @@ def game(history=None, rules=None, hands=None, players=None, **extra):
         ],
         "common_hand": [],
         "history": history or [],
-        "power_prices": {"jokers": 10, "repeats": 10, "oracles": 10},
-        "amber_price_step": 10,
+        "power_prices": {"jokers": 10, "repeats": 10, "oracles": 10, "traps": 10},
     }
     if rules:
         base["rules"].update(rules)
@@ -63,18 +62,25 @@ class TestGuessStack(unittest.TestCase):
 
     def test_negative_verdict_annuls_the_standing_guess(self):
         history = [bet("them", 4), bet("me", 9), oracle("them", False)]
-        self.assertEqual(state.standing_guess(history), state.Guess(4, 0, "them"))
+        self.assertEqual(state.standing_guess(history), state.Guess(4, False, "them"))
 
     def test_ladder_skips_jokered_branches(self):
-        history = [bet("them", 4), bet("me", 30, jokers=1)]
+        history = [bet("them", 4), bet("me", 30, jokered=True)]
         self.assertEqual(state.standing_guess(history).set_id, 30)
         self.assertEqual(state.ladder_guess(history).set_id, 4)
 
     def test_ladder_is_none_when_only_branches_stand(self):
-        self.assertIsNone(state.ladder_guess([bet("them", 30, jokers=1)]))
+        self.assertIsNone(state.ladder_guess([bet("them", 30, jokered=True)]))
 
-    def test_joker_count_falls_back_to_card_ids(self):
-        self.assertEqual(state.joker_count({"joker_card_ids": [1, 2]}), 2)
+    def test_a_jokered_repeat_is_a_branch_too(self):
+        history = [bet("them", 4), bet("me", 30, jokered=True), repeat("them", 30, jokered=True)]
+        self.assertTrue(state.standing_guess(history).jokered)
+        self.assertEqual(state.ladder_guess(history).set_id, 4)
+
+    def test_a_guess_missing_the_flag_fails_loudly(self):
+        event = {"type": EventClass.BET, "set_id": 4, "joker_count": 1, "player": "them"}
+        with self.assertRaises(KeyError):
+            state.standing_guess([event])
 
 
 class TestOwnClaimUnderStanding(unittest.TestCase):
@@ -83,8 +89,17 @@ class TestOwnClaimUnderStanding(unittest.TestCase):
     def _under(self, history):
         return state.own_claim_under_standing(game(history=history), "me")
 
+    def test_a_re_claim_on_its_own_joker(self):
+        self.assertTrue(self._under([bet("me", 30), repeat("them", 30, jokered=True)]))
+
+    def test_a_re_claim_inheriting_our_joker(self):
+        self.assertTrue(self._under([bet("me", 30, jokered=True), repeat("them", 30, jokered=True)]))
+
+    def test_a_plain_claim_of_the_set_we_jokered(self):
+        self.assertFalse(self._under([bet("me", 30, jokered=True), bet("them", 30)]))
+
     def test_four_of_our_rank_on_a_joker(self):
-        self.assertTrue(self._under([bet("me", THREE_QUEENS), bet("them", FOUR_QUEENS, jokers=1)]))
+        self.assertTrue(self._under([bet("me", THREE_QUEENS), bet("them", FOUR_QUEENS, jokered=True)]))
 
     def test_four_of_our_rank_needing_a_card_more(self):
         self.assertFalse(self._under([bet("me", THREE_QUEENS), bet("them", FOUR_QUEENS)]))
@@ -113,7 +128,7 @@ class TestVerdictConstraints(unittest.TestCase):
         self.assertEqual(state.verdict_constraints(history), ((FULL_HOUSE_QS_OVER_NINES, 0, True),))
 
     def test_the_wildcards_of_the_answered_guess_travel_with_it(self):
-        history = [bet("them", FULL_HOUSE_QS_OVER_NINES, jokers=1), oracle("me", True)]
+        history = [bet("them", FULL_HOUSE_QS_OVER_NINES, jokered=True), oracle("me", True)]
         self.assertEqual(state.verdict_constraints(history), ((FULL_HOUSE_QS_OVER_NINES, 1, True),))
 
     def test_a_refutation_is_kept_as_a_refutation(self):
@@ -122,7 +137,7 @@ class TestVerdictConstraints(unittest.TestCase):
 
     def test_constraints_survive_later_guesses(self):
         history = [bet("them", FULL_HOUSE_QS_OVER_NINES), oracle("me", True),
-                   bet("me", FULL_HOUSE_QS_OVER_NINES + 1), bet("them", FOUR_QUEENS, jokers=1)]
+                   bet("me", FULL_HOUSE_QS_OVER_NINES + 1), bet("them", FOUR_QUEENS, jokered=True)]
         self.assertEqual(state.verdict_constraints(history), ((FULL_HOUSE_QS_OVER_NINES, 0, True),))
 
     def test_every_verdict_is_kept(self):
@@ -138,31 +153,6 @@ class TestVerdictConstraints(unittest.TestCase):
         history = [bet("them", FULL_HOUSE_QS_OVER_NINES), oracle("me", True)]
         self.assertEqual(state.read(game(history=history)).constraints,
                          ((FULL_HOUSE_QS_OVER_NINES, 0, True),))
-
-
-class TestFreeAllyRepeat(unittest.TestCase):
-    def _teamed(self, history):
-        players = [{"nickname": "me", "n_cards": 2, "team": 1},
-                   {"nickname": "ally", "n_cards": 2, "team": 1},
-                   {"nickname": "them", "n_cards": 2, "team": 2}]
-        return game(history=history, players=players)
-
-    def test_free_after_an_ally(self):
-        self.assertTrue(state.free_ally_repeat(self._teamed([bet("ally", 4)]), "me"))
-
-    def test_not_free_after_an_opponent(self):
-        self.assertFalse(state.free_ally_repeat(self._teamed([bet("them", 4)]), "me"))
-
-    def test_own_oracle_does_not_spend_the_discount(self):
-        history = [bet("ally", 4), oracle("me", True)]
-        self.assertTrue(state.free_ally_repeat(self._teamed(history), "me"))
-
-    def test_an_intervening_skip_restores_the_cost(self):
-        history = [bet("ally", 4), {"type": EventClass.SKIP, "card_id": 7, "player": "them"}]
-        self.assertFalse(state.free_ally_repeat(self._teamed(history), "me"))
-
-    def test_solo_players_never_repeat_free(self):
-        self.assertFalse(state.free_ally_repeat(game(history=[bet("them", 4)]), "me"))
 
 
 class TestRead(unittest.TestCase):
@@ -211,14 +201,13 @@ class TestRead(unittest.TestCase):
 
 
 class TestCost(unittest.TestCase):
-    def _economy(self, amber, prices=None, step=10, **rules):
-        rules = {"economy": 1, **rules}
+    def _economy(self, amber, prices=None, **rules):
+        rules = {"economy": True, **rules}
         players = [{"nickname": "me", "n_cards": 2, "team": None, "amber": amber},
                    {"nickname": "them", "n_cards": 2, "team": None, "amber": 0}]
         if prices is None:
-            prices = {"jokers": 10, "repeats": 10, "oracles": 10}
-        return state.read(game(rules=rules, players=players,
-                               power_prices=prices, amber_price_step=step))
+            prices = {"jokers": 10, "repeats": 10, "oracles": 10, "traps": 10}
+        return state.read(game(rules=rules, players=players, power_prices=prices))
 
     def test_dealt_powers_cost_no_amber(self):
         table = state.read(game(rules={"jokers": 2}))
@@ -230,17 +219,18 @@ class TestCost(unittest.TestCase):
         table = state.read(game(rules={"jokers": 1}, hands=hands))
         self.assertEqual(state.available(table, {"jokers": 1}, "jokers"), 1)
 
-    def test_a_second_use_costs_a_step_more(self):
-        table = self._economy(100, jokers=1)
-        self.assertEqual(state.turn_cost(table, "jokers", 2), 30)
-        self.assertEqual(state.turn_cost(table, "jokers", 3), 60)
-
-    def test_availability_prices_the_whole_turn(self):
-        # 30 amber buys two jokers at 10 + 20, not three at 10 each.
-        self.assertEqual(state.available(self._economy(30, jokers=1), {"jokers": 1}, "jokers"), 2)
+    def test_a_turn_buys_each_kind_at_most_once(self):
+        self.assertEqual(state.available(self._economy(500, jokers=1), {"jokers": 1}, "jokers"), 1)
 
     def test_a_disabled_kind_is_unavailable(self):
         self.assertEqual(state.available(self._economy(500), {"jokers": 0}, "jokers"), 0)
+
+    def test_amber_a_turn_has_promised_is_not_available_to_another_kind(self):
+        # 58 amber against a joker at 40 and a trap at 20: each fits weighed on
+        # its own, and the pair is what gets charged.
+        table = self._economy(58, prices={"jokers": 40, "traps": 20}, jokers=1, traps=1)
+        self.assertEqual(state.available(table, {"traps": 1}, "traps"), 1)
+        self.assertEqual(state.available(table, {"traps": 1}, "traps", committed=40), 0)
 
 
 if __name__ == "__main__":

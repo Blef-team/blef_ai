@@ -6,14 +6,14 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from shared.rules import deals, probabilities as probs, sets, state  # noqa: E402
+from tests.test_rules_state import bet, oracle  # noqa: E402
 
 
 def table(deck_size=24, known=(), unknown=0, **kwargs):
     fields = dict(
         deck_size=deck_size, check_action_id=sets.anchors(deck_size).check,
         known=tuple(known), unknown=unknown, my_actives={}, economy=False, amber=0,
-        prices={}, price_step=0, standing=None, ladder=None, free_repeat=False,
-        constraints=(), own_claim_under_standing=False,
+        prices={}, standing=None, ladder=None, constraints=(), own_claim_under_standing=False,
     )
     fields.update(kwargs)
     return state.Table(**fields)
@@ -223,23 +223,23 @@ class TestConditioningOnAGuess(unittest.TestCase):
 
     def test_conditioning_matches_enumeration(self):
         known, unknown = ((0, 1), (1, 2)), 4
-        guess = state.Guess(9, 0, "them")
+        guess = state.Guess(9, False, "them")
         subject = table(known=known, unknown=unknown)
         vector = probs.turn_beliefs(subject, 0, (guess,))[1][0][0]
         for action_id in range(88):
-            expected = brute(action_id, 24, known, unknown, 0, ((guess.set_id, guess.jokers, True),))
+            expected = brute(action_id, 24, known, unknown, 0, ((guess.set_id, int(guess.jokered), True),))
             self.assertAlmostEqual(vector[action_id], expected, places=9, msg=f"set {action_id}")
 
     def test_the_round_s_verdicts_are_carried_along(self):
         verified = next(a for a in range(88)
                         if sets.set_details(a, 24) == {"set_type": "Pair", "detail_1": 2})
         known, unknown = ((0, 1),), 4
-        guess = state.Guess(11, 0, "them")
+        guess = state.Guess(11, False, "them")
         subject = table(known=known, unknown=unknown, constraints=((verified, 0, True),))
         vector = probs.turn_beliefs(subject, 0, (guess,))[1][0][0]
         for action_id in range(88):
             expected = brute(action_id, 24, known, unknown, 0,
-                             ((verified, 0, True), (guess.set_id, guess.jokers, True)))
+                             ((verified, 0, True), (guess.set_id, int(guess.jokered), True)))
             self.assertAlmostEqual(vector[action_id], expected, places=9, msg=f"set {action_id}")
 
     def test_an_impossible_guess_cannot_be_conditioned_on(self):
@@ -247,7 +247,7 @@ class TestConditioningOnAGuess(unittest.TestCase):
         subject = table(known=((1, 0), (1, 1), (1, 2), (1, 3)), unknown=1)
         four_of_them = next(a for a in range(88)
                             if sets.set_details(a, 24) == {"set_type": "Four of a kind", "detail_1": 0})
-        self.assertIsNone(probs.turn_beliefs(subject, 0, (state.Guess(four_of_them, 0, "them"),))[1][0])
+        self.assertIsNone(probs.turn_beliefs(subject, 0, (state.Guess(four_of_them, False, "them"),))[1][0])
 
     def test_no_guess_is_nothing_to_condition_on(self):
         self.assertIsNone(probs.turn_beliefs(table(unknown=3), 0, (None,))[1][0])
@@ -259,7 +259,7 @@ class TestConditioningOnAGuess(unittest.TestCase):
         verdict = (of_a_kind(40, "Pair", 5), 0, True)
         subject = table(deck_size=40, known=((0, 0), (1, 1), (2, 2), (5, 3), (7, 0), (9, 1)), unknown=8,
                         constraints=(verdict,))
-        guess = state.Guess(of_a_kind(40, "Pair", 3), 0, "them")
+        guess = state.Guess(of_a_kind(40, "Pair", 3), False, "them")
         ladder, (conditional,) = probs.turn_beliefs(subject, 1, (guess,))
         p_guess = ladder[0][guess.set_id]  # the guess is assumed without a wildcard
         for wildcards in range(2):
@@ -270,7 +270,7 @@ class TestConditioningOnAGuess(unittest.TestCase):
         """A claim made without a wildcard is weighed against what the guess implies
         without one, however many the turn could have loaded."""
         subject = table(known=((0, 1),), unknown=5)
-        guess = state.Guess(11, 0, "them")
+        guess = state.Guess(11, False, "them")
         _, (conditional,) = probs.turn_beliefs(subject, 1, (guess,))
         _, (alone,) = probs.turn_beliefs(subject, 0, (guess,))
         self.assertEqual(conditional[0], alone[0])
@@ -320,7 +320,7 @@ class TestSampledPath(unittest.TestCase):
         self.assertEqual(probs.existence(self._big(((four, 0, True),)), four), 1.0)
 
     def test_a_guess_few_sampled_deals_support_is_not_conditioned_on(self):
-        guess = state.Guess(of_a_kind(40, "Four of a kind", 3), 0, "them")
+        guess = state.Guess(of_a_kind(40, "Four of a kind", 3), False, "them")
         probs._beliefs.cache_clear()
         self.assertIsNone(probs.turn_beliefs(self._big(), 0, (guess,))[1][0])
 
@@ -351,6 +351,41 @@ class TestVectors(unittest.TestCase):
     def test_certain_floor_is_the_highest_guaranteed_set(self):
         self.assertEqual(probs.certain_floor([1.0, 1.0, 0.4, 0.0]), 1)
         self.assertEqual(probs.certain_floor([0.5, 0.2]), 0)
+
+    def test_the_bet_floor_strikes_out_more_than_the_certain_ones(self):
+        # A claim the public cards make 70% likely is nearly as empty as one they
+        # guarantee, and the agent should not be spending a turn on either.
+        vector = [1.0, 0.8, 0.5, 0.2]
+        self.assertEqual(probs.certain_floor(vector), 0)
+        self.assertEqual(probs.certain_floor(vector, 0.70), 1)
+
+    def _heard(self, history):
+        return {"rules": {"deck_size": 24}, "history": history, "common_hand": [],
+                "hands": [{"nickname": n, "hand": [{"id": 10 * i + j, "class": state.CardClass.HIDDEN_PASSIVE}
+                                                   for j in range(3)]}
+                          for i, n in enumerate(("me", "them"))]}
+
+    def test_being_told_a_guess_lifts_what_it_would_imply(self):
+        # A pair of nines claimed makes three of a kind nines a far shorter step than
+        # it looks to somebody told nothing.
+        history = [{"type": 0, "player": "them", "set_id": 6, "jokered": False, "joker_card_id": None,
+                    "trapped": False}]
+        plain = probs.generic_vector(self._heard(history))
+        told = probs.generic_vector(self._heard(history), told=True)
+        self.assertGreater(told[30], plain[30])
+        self.assertAlmostEqual(told[6], 1.0, places=9)
+
+    def test_with_nothing_claimed_it_is_the_plain_vector(self):
+        empty = self._heard([])
+        self.assertEqual(probs.generic_vector(empty, told=True), probs.generic_vector(empty))
+
+    def test_a_guess_no_deal_allows_is_heard_as_nothing(self):
+        # Three of a rank, claimed after a pair of it was refuted: hearing it takes
+        # none of the verdicts away.
+        pair, three = of_a_kind(24, "Pair", 2), of_a_kind(24, "Three of a kind", 2)
+        history = [bet("them", pair), oracle("me", False), bet("them", three)]
+        told = probs.generic_vector(self._heard(history), told=True)
+        self.assertEqual(told[pair], 0.0)
 
 
 if __name__ == "__main__":

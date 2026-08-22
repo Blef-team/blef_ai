@@ -3,9 +3,9 @@ been told.
 
 The unseen cards are ordinary cards only — active cards are a separate class and
 are counted out of the pool by `state.read` — so the deck holds no wildcards and a
-set is filled from the draw alone. Wildcards enter as `wildcards`: the jokers
-loaded onto the guess being weighed, which the rules make a property of that one
-guess rather than of a hand.
+set is filled from the draw alone. Wildcards enter as `wildcards`: one when the
+guess being weighed is jokered, which the rules make a property of that one guess
+rather than of a hand.
 
 Whatever the round's oracle verdicts have settled travels on the table as
 constraints, and every belief here is an expectation over the deals that satisfy
@@ -194,7 +194,7 @@ def turn_beliefs(table: state.Table, up_to: int, guesses=(), above: int = None):
     guess.
     """
     variants = (table.constraints,) + tuple(
-        table.constraints + ((int(g.set_id), int(g.jokers), True),) for g in guesses if g is not None)
+        table.constraints + ((int(g.set_id), int(g.jokered), True),) for g in guesses if g is not None)
     rungs = _beliefs(table.deck_size, _key(table.known), table.unknown, variants, int(up_to))
     ladder = [zeroed(vector, above) for vector in rungs[0]]
 
@@ -222,16 +222,28 @@ def existence(table: state.Table, action_id: int, wildcards: int = 0) -> float:
     return existence_vector(table, wildcards)[action_id]
 
 
-def generic_vector(game_state, above: int = None):
+def generic_vector(game_state, above: int = None, told: bool = False, wildcards: int = 0):
     """P(each set exists) knowing only the public cards and the round's verdicts —
     the plausibility of a claim to somebody holding nothing, which is also what
-    makes a set a certainty for everyone at the table."""
+    makes a set a certainty for everyone at the table — with `wildcards` free fills.
+
+    `told` puts the standing guess among the things that somebody knows. It is not a
+    fact the way a verdict is, but it is public, and a claim raised on top of it is
+    one everybody who heard it finds natural. What may legally be claimed is not read
+    from this: a guess nobody has tested would otherwise strike claims out by being
+    made, and a seat could shrink the table's options by talking. A guess no deal
+    allows is heard as nothing.
+    """
     deck_size = int(game_state["rules"].get("deck_size", sets.DEFAULT_DECK_SIZE))
     known = state.passive_cards(game_state["common_hand"])
     unknown = sum(state.passive_count(hand["hand"]) for hand in game_state["hands"])
     constraints = state.verdict_constraints(game_state["history"])
-    rungs = _beliefs(deck_size, _key(known), unknown, (constraints,), 0)
-    return zeroed(rungs[0][0], above)
+    standing = state.standing_guess(game_state["history"]) if told else None
+    variants = (constraints,) if standing is None else (
+        constraints, constraints + ((int(standing.set_id), int(standing.jokered), True),))
+    rungs = _beliefs(deck_size, _key(known), unknown, variants, int(wildcards))
+    vectors = rungs[0] if rungs[-1] is None else rungs[-1]
+    return zeroed(vectors[int(wildcards)], above)
 
 
 def standing_probability(table: state.Table) -> float:
@@ -243,14 +255,25 @@ def standing_probability(table: state.Table) -> float:
     """
     if table.standing is None:
         return 0.0
-    return existence(table, table.standing.set_id, table.standing.jokers)
+    return existence(table, table.standing.set_id, int(table.standing.jokered))
 
 
-def certain_floor(vector):
-    """The highest set the public cards already guarantee. Bets below it claim
-    nothing, so bet selection starts above it."""
+def certain_floor(vector, threshold=1.0):
+    """The highest set the public cards already make at least `threshold` likely.
+    Bets below it claim nothing, so bet selection starts above it.
+
+    At 1.0 that is only what the table already guarantees. Lowering it weeds out
+    claims that are not certain but are close enough that making them says almost
+    nothing about the hand behind them.
+    """
     floor = 0
     for action_id, probability in enumerate(vector):
-        if probability == 1.0:
+        if probability >= threshold:
             floor = action_id
     return floor
+
+
+def credible_above(vector, bar, threshold=1.0):
+    """Whether some set above `bar` is at least `threshold` likely: whether a seat
+    whose floor is `threshold` still has a claim it would make as credible."""
+    return any(probability >= threshold for probability in vector[bar + 1:])

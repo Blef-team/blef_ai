@@ -1,27 +1,29 @@
 """Moves in the shape the engine's /play endpoint takes.
 
-A move is one staged joker load at most plus one final action. Every final
-action ends the turn except the oracle, which publishes a verdict and hands the
-turn back to the same player.
+A move is the powers staged onto the guess it makes — at most one joker and one
+trap — plus one final action. Every final action ends the turn except the
+oracle, which publishes a verdict and hands the turn back to the same player.
 
 Dealt powers name the card being spent; bought ones carry no card id, so an
-economy game's joker loads are bare entries and one entry means one joker.
+economy game's staged powers are bare entries and one entry means one use.
 """
 
-# A guess instance carries at most this many jokers: the engine's rule
-# (RuleValues.MAX_JOKERS_PER_GUESS), mirrored because the engine refuses the
-# whole turn of a move proposing more.
-MAX_JOKERS_PER_GUESS = 1
+def _joker(jokered, card_id):
+    """`card_id` is the dealt joker being spent, absent when the joker is bought."""
+    if not jokered:
+        return []
+    if card_id is None:
+        return [{"kind": "joker_load"}]
+    return [{"kind": "joker_load", "card_id": int(card_id)}]
 
 
-def _jokers(card_ids, count):
-    if card_ids:
-        return [{"kind": "joker_load", "card_id": int(i)} for i in card_ids]
-    return [{"kind": "joker_load"} for _ in range(count)]
+def _trap(set_trap=False):
+    """A trap is bought, never dealt, so asking for one is a bare entry."""
+    return [{"kind": "trap_set"}] if set_trap else []
 
 
-def bet(set_id, joker_card_ids=(), jokers=0):
-    return {"sub_actions": _jokers(joker_card_ids, jokers),
+def bet(set_id, jokered=False, joker_card_id=None, trap=False):
+    return {"sub_actions": _joker(jokered, joker_card_id) + _trap(trap),
             "final_action": {"kind": "bet", "set_id": int(set_id)}}
 
 
@@ -29,13 +31,18 @@ def check():
     return {"sub_actions": [], "final_action": {"kind": "check"}}
 
 
-def repeat(card_id=None, joker_card_ids=(), jokers=0):
+def repeat(card_id=None, jokered=False, joker_card_id=None):
     """`card_id` is the repeat card being spent, absent when the repeat is bought
-    or free."""
+    or free.
+
+    A repeat inherits the standing guess's joker, and the engine refuses one of
+    its own on top of an inherited one, and the whole turn goes. So `jokered` may
+    be set only when the standing guess is not jokered.
+    """
     final = {"kind": "repeat"}
     if card_id is not None:
         final["card_id"] = int(card_id)
-    return {"sub_actions": _jokers(joker_card_ids, jokers), "final_action": final}
+    return {"sub_actions": _joker(jokered, joker_card_id), "final_action": final}
 
 
 def oracle(card_id=None):

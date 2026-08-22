@@ -9,6 +9,8 @@ logger.setLevel(logging.INFO)
 
 lambda_client = boto3.client('lambda')
 
+BET = 0
+
 
 def parse_event(event):
     # Basic input validation
@@ -29,16 +31,18 @@ def parse_event(event):
     return body
 
 
-def get_player_by_nickname(players, nickname):
-    filtered_players = [p for p in players if p["nickname"] == nickname]
-    if filtered_players:
-        return filtered_players[0]
-
-
-def get_aiagent_player_uuid(game):
-    current_player = game["cp_nickname"]
-    player_obj = get_player_by_nickname(game["players"], current_player)
-    return player_obj.get("uuid")
+def agent_state(state):
+    nickname = state["cp_nickname"]
+    return {
+        "cp_nickname": nickname,
+        "players": state["players"],
+        "history": [{"action_id": event["set_id"]}
+                    for event in state["history"] if event["type"] == BET],
+        "hands": [{"nickname": nickname,
+                   "hand": [{"value": card["rank"], "colour": card["suit"]}
+                            for card in hand["hand"]]}
+                  for hand in state["hands"] if hand["nickname"] == nickname],
+    }
 
 
 def is_legal(action, history):
@@ -54,7 +58,8 @@ def call_play(action, aiagent_player_uuid, game_uuid):
         Invoke blef-play asynchronously
     """
     payload = {
-        "action_id": action,
+        "sub_actions": [],
+        "final_action": {"kind": "check"} if action == 88 else {"kind": "bet", "set_id": action},
         "player_uuid": aiagent_player_uuid,
         "game_uuid": game_uuid
     }
@@ -70,20 +75,18 @@ def call_play(action, aiagent_player_uuid, game_uuid):
 def lambda_handler(event, context):
     logger.info('## EVENT')
     logger.info(event)
-    game = parse_event(event)
-    logger.info('## GAME')
-    logger.info(game)
-    assert game
+    request = parse_event(event)
+    logger.info('## REQUEST')
+    logger.info(request)
+    assert request
 
-    aiagent_player_uuid = get_aiagent_player_uuid(game)
-    assert aiagent_player_uuid
-
+    game = agent_state(request["state"])
     action = agent.determine_action(game)
     logger.info('## ACTION')
     logger.info(action)
     assert is_legal(action, game["history"])
 
-    call_play(action, aiagent_player_uuid, game["game_uuid"])
+    call_play(action, request["player_uuid"], request["game_uuid"])
     message = "Action made"
     return {
         'statusCode': 200,

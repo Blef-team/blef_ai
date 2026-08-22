@@ -13,6 +13,7 @@ AGENTS=(
   "conservative:conservative_ai"
   "conservative-crawling:conservative_crawling_ai"
   "conservative-bayesian:conservative_bayesian_ai"
+  "conservative-deceptive:conservative_deceptive_ai"
 )
 ARCHITECTURE=arm64
 RUNTIME=python3.12
