@@ -1,3 +1,5 @@
+import logging
+import random
 import sys
 import unittest
 from itertools import combinations
@@ -6,6 +8,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from shared.rules import deals, probabilities as probs, sets, state  # noqa: E402
+from tests.test_rules_sets import ENGINE_REPO, ENGINE_SHARED, engine_sets  # noqa: E402
 from tests.test_rules_state import bet, oracle  # noqa: E402
 
 
@@ -93,6 +96,31 @@ class TestAgainstEnumeration(unittest.TestCase):
 
     def test_nothing_known(self):
         self._compare(known=(), unknown=3, wildcards=0)
+
+
+@unittest.skipUnless((ENGINE_SHARED / "sets.py").exists(), f"engine checkout not at {ENGINE_REPO}")
+class TestTheLonghandRuleIsTheEngines(unittest.TestCase):
+    """`holds` writes the rule out apart from the code it checks; the engine's is
+    the one that decides rounds."""
+
+    def test_they_agree_on_random_pools(self):
+        engine = engine_sets()
+        logging.disable(logging.INFO)
+        self.addCleanup(logging.disable, logging.NOTSET)
+        rng = random.Random(0)
+        for deck_size in sets.DECK_SIZES:
+            deck = [(r, s) for r in range(sets.anchors(deck_size).ranks) for s in range(4)]
+            for _ in range(30):
+                pool = rng.sample(deck, rng.randint(2, 12))
+                hands = [{"hand": [{"class": state.CardClass.OPEN_PASSIVE, "rank": r, "suit": s}
+                                   for r, s in pool]}]
+                for action_id in range(sets.anchors(deck_size).check):
+                    for wildcards in range(3):
+                        self.assertEqual(
+                            holds(pool, action_id, deck_size, wildcards),
+                            engine.determine_set_existence(hands, [], action_id, {"deck_size": deck_size},
+                                                           wildcards),
+                            f"deck {deck_size}, set {action_id}, {wildcards} wildcards, {sorted(pool)}")
 
 
 class TestShape(unittest.TestCase):

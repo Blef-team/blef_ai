@@ -21,9 +21,9 @@ LAM_SECOND = 1.0   # weight on the conditional for the SECOND-last meaningful be
                    # In 1v1 the second-last meaningful bet is our own; in 3+ player games it's another opponent.
 ALPHA = 4.0        # exponent on blended existence in the sampling weights
 BETA = 2.0         # exponent on the generic (hand-unaware) plausibility prior
-CHECK_MULT = 1.4   # bet-vs-check aggression (higher -> check less)
+BET_MULT = 1.4     # bet-vs-check appetite (higher -> check less)
 CHECK_EXP = 4.0    # exponent sharpening the check-vs-bet choice
-BLUFF_MULT = 1.1   # brings a lie's worth -- the room it leaves -- onto the scale of a survival probability
+BLUFF_MULT = 1.54  # lie-vs-check appetite; a lie is worth the room it leaves (1.1 x the bet's 1.4 before the rename)
 BET_FLOOR = 0.5    # generic probability at or above which a claim says too little to be worth making
 CATEGORY_FIRST = True  # commit to a set category before a set within it, so size earns nothing on its own
 IMPLIED_HONESTLY = True  # a raise the standing claim would guarantee is weighed by our own cards
@@ -37,7 +37,7 @@ class ConservativeDeceptiveAgent(heuristic.HeuristicAgent):
         set-existence probabilities, and weighs beside them claims chosen for how
         far the table's reading of them runs ahead of its own.
     """
-    DIALS = heuristic.Dials(alpha=ALPHA, beta=BETA, check_mult=CHECK_MULT, check_exp=CHECK_EXP,
+    DIALS = heuristic.Dials(alpha=ALPHA, beta=BETA, bet_mult=BET_MULT, check_exp=CHECK_EXP,
                             lam_opp=LAM_OPP, lam_second=LAM_SECOND,
                             bluff_mult=BLUFF_MULT, bluff_exp=ALPHA, bet_floor_p=BET_FLOOR,
                             category_first=CATEGORY_FIRST, implied_honestly=IMPLIED_HONESTLY,

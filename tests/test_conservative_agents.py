@@ -2,6 +2,7 @@ import random
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -9,7 +10,7 @@ from conservative_ai.agent import ConservativeAgent  # noqa: E402
 from conservative_bayesian_ai.agent import ConservativeBayesianAgent  # noqa: E402
 from conservative_crawling_ai.agent import ConservativeCrawlingAgent  # noqa: E402
 from conservative_deceptive_ai.agent import ConservativeDeceptiveAgent  # noqa: E402
-from shared.ai import powers, seats  # noqa: E402
+from shared.ai import heuristic, powers, seats  # noqa: E402
 from shared.rules import probabilities as probs, sets, state  # noqa: E402
 from tests.fixtures_hung_states import (  # noqa: E402
     JOKER_AND_TRAP_OVER_BUDGET, TWO_JOKERS_IN_HAND)
@@ -139,16 +140,16 @@ def powered_state(rules, actives=(), history=(), amber=0, prices=None, unknown=6
     return game_state
 
 
-def moves_made(agent, game_state, seeds=40):
+def moves_made(agent, game_state, seeds=40, **dials):
     out = []
     for seed in range(seeds):
         random.seed(seed)
-        out.append(agent.determine_action(game_state))
+        out.append(agent.determine_action(game_state, **dials))
     return out
 
 
-def kinds_made(agent, game_state, seeds=40):
-    return {move["final_action"]["kind"] for move in moves_made(agent, game_state, seeds)}
+def kinds_made(agent, game_state, seeds=40, **dials):
+    return {move["final_action"]["kind"] for move in moves_made(agent, game_state, seeds, **dials)}
 
 
 def first_oracle(agent, game_state, seeds=40):
@@ -162,10 +163,7 @@ def first_oracle(agent, game_state, seeds=40):
     return None
 
 
-# A claim near even odds. A verdict on it is worth nothing to us: knowing it holds
-# does not improve anything we could claim above it, and if it fails we would
-# rather have challenged it, since that wins the round where a refutation only
-# hands the turn back to its author.
+# A claim near even odds, whose truth improves nothing we could claim above it.
 UNCERTAIN_SET = 21
 
 # A claim whose truth materially raises what our own best claim is worth, which is
@@ -180,23 +178,49 @@ class TestOracle(unittest.TestCase):
         for agent in AGENTS:
             self.assertIn("oracle", kinds_made(agent, game_state, seeds=12), agent.__name__)
 
-    def test_not_consulted_when_a_verdict_would_change_nothing(self):
-        """Uncertainty is not what a verdict is worth. A claim we are unsure of but
-        whose truth implies nothing we could use is one to challenge, not to ask
-        about."""
+    def test_an_annulment_is_worth_what_its_dial_says(self):
+        """A verdict of "it does not exist" hands the turn to the guess's author.
+        Asking is worth that at the chance of hearing it, beside the decision a
+        "yes" would leave."""
         game_state = powered_state({"oracles": 1}, [active(5, CC.OPEN_UNUSED_ORACLE)],
                                    [bet("them", UNCERTAIN_SET)])
         for agent in AGENTS:
-            self.assertNotIn("oracle", kinds_made(agent, game_state, seeds=12), agent.__name__)
+            view = heuristic.read_view(game_state, agent.DIALS)
+            nothing = heuristic.oracle_worth(view, agent.DIALS._replace(annulment_worth=0.0))
+            whole = heuristic.oracle_worth(view, agent.DIALS._replace(annulment_worth=1.0))
+            self.assertAlmostEqual(whole - nothing, 1.0 - view.p_standing, msg=agent.__name__)
 
-    def test_worth_judged_without_a_joker_that_is_affordable_but_not_loaded(self):
-        """What a verdict is worth depends on the claim it would improve, and this turn's
-        claim carries no joker, however easily one could be bought."""
-        game_state = powered_state({"jokers": 1, "repeats": 1, "oracles": 1, "traps": 1, "economy": True},
-                                   [], [bet("them", 60)], amber=45,
-                                   prices={"jokers": 30, "repeats": 30, "oracles": 30, "traps": 20})
+    def test_asking_counts_the_repeat_a_yes_would_make_certain(self):
+        """After a "yes" the whole decision is made again, and repeating a guess now
+        known to hold is one of its lines."""
+        history = [bet("them", UNCERTAIN_SET)]
+        holding = powered_state({"oracles": 1, "repeats": 1},
+                                [active(5, CC.OPEN_UNUSED_ORACLE), active(6, CC.OPEN_UNUSED_REPEAT)], history)
+        without = powered_state({"oracles": 1, "repeats": 1}, [active(5, CC.OPEN_UNUSED_ORACLE)], history)
         for agent in AGENTS:
-            self.assertIsNone(first_oracle(agent, game_state), agent.__name__)
+            def worth(game_state, repeat_mult):
+                dials = agent.DIALS._replace(repeat_mult=repeat_mult, annulment_worth=0.0)
+                return heuristic.oracle_worth(heuristic.read_view(game_state, dials), dials)
+            self.assertGreater(worth(holding, 3.0), worth(holding, 0.0), agent.__name__)
+            self.assertEqual(worth(without, 3.0), worth(without, 0.0), agent.__name__)
+
+    def test_the_decision_after_a_yes_has_paid_for_the_verdict(self):
+        """Asking costs 30 of 45 here, which leaves no joker to load after a "yes",
+        however much one would help; a fuller purse can still load one."""
+        def worth(amber, appetite):
+            game_state = powered_state({"jokers": 1, "oracles": 1, "economy": True},
+                                       [], [bet("them", INFORMATIVE_SET)], amber=amber,
+                                       prices={"jokers": 30, "repeats": 30, "oracles": 30, "traps": 20})
+            dials = ConservativeBayesianAgent.DIALS._replace(joker_appetite=appetite)
+            return heuristic.verified_worth(heuristic.read_view(game_state, dials), dials)
+        self.assertEqual(worth(45, 0.0), worth(45, 100.0))
+        self.assertNotEqual(worth(200, 0.0), worth(200, 100.0))
+
+    def test_never_asked_with_its_multiplier_at_zero(self):
+        game_state = powered_state({"oracles": 1}, [active(5, CC.OPEN_UNUSED_ORACLE)],
+                                   [bet("them", INFORMATIVE_SET)])
+        for agent in AGENTS:
+            self.assertNotIn("oracle", kinds_made(agent, game_state, seeds=12, oracle_mult=0.0), agent.__name__)
 
     def test_spends_the_card_it_holds(self):
         game_state = powered_state({"oracles": 1}, [active(5, CC.OPEN_UNUSED_ORACLE)],
@@ -274,15 +298,6 @@ class TestOracle(unittest.TestCase):
             self.assertIsNotNone(move, agent.__name__)
             self.assertNotIn("card_id", move["final_action"], agent.__name__)
 
-    def test_not_bought_for_a_claim_the_turn_would_not_make(self):
-        """A verdict is worth what it does to the claim this turn would make, at the
-        wildcards it would load, not at the most it could load."""
-        game_state = powered_state({"jokers": 1, "repeats": 1, "oracles": 1, "traps": 1, "economy": True},
-                                   [], [bet("them", 60)], amber=45,
-                                   prices={"jokers": 30, "repeats": 30, "oracles": 30, "traps": 20})
-        for agent in AGENTS:
-            self.assertNotIn("oracle", kinds_made(agent, game_state), agent.__name__)
-
     def test_not_bought_without_the_amber(self):
         game_state = powered_state({"oracles": 1, "economy": True}, [], [bet("them", UNCERTAIN_SET)],
                                    amber=0, prices={"jokers": 10, "repeats": 10, "oracles": 10})
@@ -339,8 +354,8 @@ class TestJoker(unittest.TestCase):
             my_actives={"jokers": (1,)}, economy=False, amber=0, prices={},
             standing=guess, ladder=guess, constraints=(), own_claim_under_standing=False)
         worth = lambda jokers: (0.5, 0.95)[jokers]
-        self.assertTrue(powers.joker_load(seat, {"jokers": 1}, worth, room=1.0))
-        self.assertFalse(powers.joker_load(seat, {"jokers": 1}, worth, room=0.0))
+        self.assertGreater(powers.joker_chance(seat, {"jokers": 1}, worth, room=1.0), 0.0)
+        self.assertEqual(powers.joker_chance(seat, {"jokers": 1}, worth, room=0.0), 0.0)
 
     def test_no_joker_while_a_claim_as_credible_as_the_floor_is_left(self):
         seat = state.Table(
@@ -348,22 +363,34 @@ class TestJoker(unittest.TestCase):
             my_actives={"jokers": (1,)}, economy=False, amber=0, prices={},
             standing=None, ladder=None, constraints=(), own_claim_under_standing=False)
         worth = lambda jokers: (0.2, 1.0)[jokers]
-        self.assertFalse(powers.joker_load(seat, {"jokers": 1}, worth, room=1.0, credible_left=True))
-        self.assertTrue(powers.joker_load(seat, {"jokers": 1}, worth, room=1.0, credible_left=False))
+        self.assertEqual(powers.joker_chance(seat, {"jokers": 1}, worth, room=1.0, credible_left=True), 0.0)
+        self.assertGreater(powers.joker_chance(seat, {"jokers": 1}, worth, room=1.0, credible_left=False), 0.0)
         self.assertTrue(probs.credible_above([1.0, 0.4, 0.6], -1, 0.5))
         self.assertFalse(probs.credible_above([1.0, 0.4, 0.3], 0, 0.5))
 
     def test_a_joker_this_seat_cannot_pay_for_is_never_loaded(self):
-        # The decision is a yes or a no, and however much a wildcard would buy,
-        # the answer is no without one to spend.
+        # However much a wildcard would buy, there is no chance of one without
+        # one to spend.
         seat = state.Table(
             deck_size=24, check_action_id=sets.anchors(24).check, known=(), unknown=6,
             my_actives={"jokers": ()}, economy=False, amber=0, prices={},
             standing=None, ladder=None, constraints=(), own_claim_under_standing=False)
         worth = lambda wildcards: (0.0, 1.0)[wildcards]
-        self.assertIs(powers.joker_load(seat, {"jokers": 1}, worth), False)
-        self.assertIs(powers.joker_load(seat._replace(my_actives={"jokers": (1,)}), {"jokers": 1}, worth),
-                      True)
+        self.assertEqual(powers.joker_chance(seat, {"jokers": 1}, worth), 0.0)
+        self.assertGreater(powers.joker_chance(seat._replace(my_actives={"jokers": (1,)}), {"jokers": 1}, worth),
+                           0.0)
+
+    def test_the_chance_grows_with_the_appetite_and_shrinks_with_the_price(self):
+        seat = state.Table(
+            deck_size=24, check_action_id=sets.anchors(24).check, known=(), unknown=6,
+            my_actives={}, economy=True, amber=100, prices={"jokers": 10},
+            standing=None, ladder=None, constraints=(), own_claim_under_standing=False)
+        worth = lambda wildcards: (0.5, 0.6)[wildcards]
+        rules = {"jokers": 1}
+        low = powers.joker_chance(seat, rules, worth, appetite=1.0)
+        self.assertAlmostEqual(powers.joker_chance(seat, rules, worth, appetite=2.0), 2 * low)
+        self.assertLess(powers.joker_chance(seat._replace(prices={"jokers": 50}), rules, worth, appetite=1.0), low)
+        self.assertEqual(powers.joker_chance(seat, rules, worth, appetite=0.0), 0.0)
 
     def test_a_bought_joker_carries_no_card(self):
         game_state = powered_state({"jokers": 1, "economy": True}, [], [bet("them", 6)],
@@ -401,6 +428,55 @@ class TestJoker(unittest.TestCase):
 
 
 class TestRepeat(unittest.TestCase):
+    def test_a_repeat_carries_our_joker_where_the_guess_has_none(self):
+        game_state = powered_state({"jokers": 1, "repeats": 1},
+                                   [active(5, CC.OPEN_UNUSED_JOKER), active(6, CC.OPEN_UNUSED_REPEAT)],
+                                   [bet("them", 6)])
+        with patch.object(powers, "joker_chance", return_value=1.0), \
+                patch.object(powers, "draw", return_value="repeat"):
+            for agent in AGENTS:
+                move = agent.determine_action(game_state)
+                self.assertEqual(move["final_action"], {"kind": "repeat", "card_id": 6}, agent.__name__)
+                self.assertEqual(move["sub_actions"], [{"kind": "joker_load", "card_id": 5}], agent.__name__)
+
+    def test_a_joker_goes_on_a_repeat_for_what_it_adds_to_the_guess_repeated(self):
+        # The same hand would joker its bet after either history.
+        for history, wanted in (([bet("them", UNCERTAIN_SET)], True),
+                                ([bet("them", UNCERTAIN_SET), oracle("me", True)], False)):
+            game_state = powered_state({"jokers": 1, "repeats": 1},
+                                       [active(5, CC.OPEN_UNUSED_JOKER), active(6, CC.OPEN_UNUSED_REPEAT)], history)
+            with patch.object(powers, "draw", return_value="repeat"):
+                for agent in AGENTS:
+                    dials = agent.DIALS._replace(bet_floor_p=1.0)
+                    view = heuristic.read_view(game_state, dials)
+                    self.assertGreater(heuristic.joker_chance(view, dials), 0.0, agent.__name__)
+                    jokered = any(move["sub_actions"] for move in moves_made(agent, game_state, bet_floor_p=1.0))
+                    self.assertEqual(jokered, wanted, agent.__name__)
+
+    def test_a_repeat_can_carry_a_trap(self):
+        game_state = powered_state({"repeats": 1, "traps": 1, "economy": True}, [], [bet("them", 6)],
+                                   amber=100, prices={"jokers": 10, "repeats": 10, "oracles": 10, "traps": 10})
+        with patch.object(powers, "draw", return_value="repeat"), \
+                patch.object(powers, "trap_chance", return_value=1.0):
+            for agent in AGENTS:
+                move = agent.determine_action(game_state)
+                self.assertEqual(move["final_action"], {"kind": "repeat"}, agent.__name__)
+                self.assertEqual(move["sub_actions"], [{"kind": "trap_set"}], agent.__name__)
+
+    def test_what_a_repeat_carries_stays_within_the_purse(self):
+        # A joker, a repeat and a trap at 10 each against 25 or 15: the engine
+        # charges the turn as one sum and refuses it whole.
+        for amber in (25, 15):
+            game_state = powered_state({"jokers": 1, "repeats": 1, "traps": 1, "economy": True}, [],
+                                       [bet("them", 6)], amber=amber,
+                                       prices={"jokers": 10, "repeats": 10, "oracles": 10, "traps": 10})
+            seat = state.read(game_state)
+            with patch.object(powers, "joker_chance", return_value=1.0), \
+                    patch.object(powers, "draw", return_value="repeat"):
+                for agent in AGENTS:
+                    for move in moves_made(agent, game_state, seeds=20, trap_appetite=100.0):
+                        self.assertLessEqual(cost_of(seat, move), amber, agent.__name__)
+
     def test_a_dealt_repeat_spends_its_card(self):
         game_state = powered_state({"repeats": 1}, [active(5, CC.OPEN_UNUSED_REPEAT)], [bet("them", 0)])
         for agent in AGENTS:
@@ -529,6 +605,27 @@ class TestRepeat(unittest.TestCase):
         self.assertLess(probs.standing_probability(state.read(game_state)), 0.5)
         for agent in AGENTS:
             self.assertIn("check", kinds_made(agent, game_state), agent.__name__)
+
+
+class TestSkip(unittest.TestCase):
+    def _game(self, actives=(active(7, CC.OPEN_UNUSED_SKIP),)):
+        return powered_state({"skips": 1}, list(actives), [bet("them", UNCERTAIN_SET)])
+
+    def test_never_skips_with_its_multiplier_at_zero(self):
+        for agent in AGENTS:
+            self.assertNotIn("skip", kinds_made(agent, self._game(), skip_mult=0.0), agent.__name__)
+
+    def test_a_dealt_skip_spends_its_card_and_carries_nothing(self):
+        for agent in AGENTS:
+            skips = [move for move in moves_made(agent, self._game(), skip_mult=5.0)
+                     if move["final_action"]["kind"] == "skip"]
+            self.assertTrue(skips, agent.__name__)
+            for move in skips:
+                self.assertEqual(move, {"sub_actions": [], "final_action": {"kind": "skip", "card_id": 7}})
+
+    def test_not_skipped_without_one_to_spend(self):
+        for agent in AGENTS:
+            self.assertNotIn("skip", kinds_made(agent, self._game(actives=()), skip_mult=5.0), agent.__name__)
 
 
 class TestPowersOff(unittest.TestCase):

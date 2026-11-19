@@ -12,25 +12,6 @@ lambda_client = boto3.client('lambda')
 BET = 0
 
 
-def parse_event(event):
-    # Basic input validation
-    if not isinstance(event, dict):
-        return False
-
-    # Handle both direct triggers and API Gateway
-    body = event.get("body", event)
-    if isinstance(body, str):
-        try:
-            body = json.loads(body)
-        except ValueError:
-            return None
-    path_params = event.get("pathParameters", {})
-    query_params = event.get("queryStringParameters", {})
-    body.update(path_params)
-    body.update(query_params)
-    return body
-
-
 def agent_state(state):
     nickname = state["cp_nickname"]
     return {
@@ -75,20 +56,10 @@ def call_play(action, aiagent_player_uuid, game_uuid):
 def lambda_handler(event, context):
     logger.info('## EVENT')
     logger.info(event)
-    request = parse_event(event)
-    logger.info('## REQUEST')
-    logger.info(request)
-    assert request
-
-    game = agent_state(request["state"])
+    game = agent_state(event["state"])
     action = agent.determine_action(game)
     logger.info('## ACTION')
     logger.info(action)
     assert is_legal(action, game["history"])
 
-    call_play(action, request["player_uuid"], request["game_uuid"])
-    message = "Action made"
-    return {
-        'statusCode': 200,
-        'body': json.dumps({"message": message})
-    }
+    call_play(action, event["player_uuid"], event["game_uuid"])

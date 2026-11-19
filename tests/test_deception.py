@@ -25,7 +25,7 @@ from shared.rules import probabilities as probs, state  # noqa: E402
 from tests.fixtures_misplays import (  # noqa: E402
     ACE_IS_PUBLIC, BLUFF_IS_THE_MOVE, NOTHING_LEFT_TO_BLUFF_WITH)
 from tests.test_conservative_agents import powered_state  # noqa: E402
-from tests.test_traps import ECONOMY_RULES, table  # noqa: E402
+from tests.test_traps import pick, table  # noqa: E402
 from tests.test_rules_state import active, bet  # noqa: E402
 
 
@@ -81,7 +81,7 @@ class TestItActuallyBluffs(unittest.TestCase):
     in how much it lies.
     """
 
-    MATCHED = {"check_mult": bayesian.CHECK_MULT}
+    MATCHED = {"bet_mult": bayesian.BET_MULT}
 
     def _claims(self, agent, seeds=25, **dials):
         """How much each agent believed the claim it went on to make."""
@@ -119,10 +119,10 @@ class TestItActuallyBluffs(unittest.TestCase):
         # does, so the gap between the two survives the joker.
         game_state = powered_state({"jokers": 1}, [active(5, state.CardClass.OPEN_UNUSED_JOKER)],
                                    [bet("them", 21)])
-        with patch.object(powers, "joker_load", return_value=True), \
-                patch.object(powers, "pick", wraps=powers.pick) as pick:
+        with patch.object(powers, "joker_chance", return_value=1.0), \
+                patch.object(powers, "arms", wraps=powers.arms) as arms:
             ConservativeDeceptiveAgent.determine_action(game_state)
-        self.assertGreater(pick.call_args.kwargs["bluff_appeal"], 0.0)
+        self.assertGreater(arms.call_args.kwargs["bluff_room"], 0.0)
 
 
 class TestItIsTheBayesianAgentPlusItsDials(unittest.TestCase):
@@ -134,7 +134,7 @@ class TestItIsTheBayesianAgentPlusItsDials(unittest.TestCase):
         neutral = ConservativeDeceptiveAgent.DIALS._replace(
             bluff_mult=0.0, bluff_exp=0.0, bet_floor_p=1.0, category_first=False,
             credit_claim=False, implied_honestly=False, floor_spans_table=False,
-            check_mult=bayesian.CHECK_MULT)
+            bet_mult=bayesian.BET_MULT)
         self.assertEqual(neutral, ConservativeBayesianAgent.DIALS)
 
 
@@ -142,21 +142,20 @@ class TestLyingIsAChoice(unittest.TestCase):
     """The lie competes with the truth rather than overruling it on a quota, so a
     seat holding a claim it can nearly prove takes the proof."""
 
-    def _shares(self, success_of_bet, bluff_appeal, p_standing=0.5, trials=800, check_mult=1.5):
+    def _shares(self, success_of_bet, bluff_room, p_standing=0.5, trials=800, bet_mult=1.5, bluff_mult=1.5):
         random.seed(3)
         seat = table(standing=state.Guess(5, False, "them", False))
-        picks = [powers.pick(seat, ECONOMY_RULES, p_standing, success_of_bet, True, False,
-                             check_mult, 4.0, bluff_appeal=bluff_appeal)
+        picks = [pick(seat, p_standing, success_of_bet, True, None, bet_mult, 4.0,
+                      bluff_room=bluff_room, bluff_mult=bluff_mult)
                  for _ in range(trials)]
         return {n: picks.count(n) / trials for n in ("check", "bet", "bluff")}
 
-    def test_the_claiming_multiplier_reaches_the_lie_as_well(self):
-        # It says a claim beats its bare truth value, because being challenged is
-        # not the only way a turn ends. A lie is a claim, so it takes the same
-        # correction — and without it the lie has to carry a private multiplier
-        # doing the same job twice over.
-        self.assertGreater(self._shares(0.0, 0.40, check_mult=2.0)["bluff"],
-                           self._shares(0.0, 0.40, check_mult=1.0)["bluff"])
+    def test_the_lie_answers_to_its_own_multiplier_alone(self):
+        # Every arm but the check has its own multiplier, so how often a seat
+        # claims what it believes and how often it lies are tuned apart.
+        self.assertGreater(self._shares(0.0, 0.40, bluff_mult=2.0)["bluff"],
+                           self._shares(0.0, 0.40, bluff_mult=1.0)["bluff"])
+        self.assertEqual(self._shares(0.0, 0.40, bet_mult=2.0), self._shares(0.0, 0.40, bet_mult=1.0))
 
     def test_an_agent_that_does_not_lie_never_draws_the_arm(self):
         # Every other agent passes no appeal at all, so the arm has to weigh out.
@@ -178,8 +177,8 @@ class TestLyingIsAChoice(unittest.TestCase):
 
         def picks(spend):
             random.seed(3)
-            return [powers.pick(seat, ECONOMY_RULES, 0.5, 0.4, False, False, 1.5, 4.0,
-                                bet_spend=spend, bluff_appeal=0.3) for _ in range(400)]
+            return [pick(seat, 0.5, 0.4, False, None, 1.5, 4.0,
+                         bet_spend=spend, bluff_room=0.3, bluff_mult=1.5) for _ in range(400)]
         self.assertEqual(picks(10), picks(0))
 
     def test_the_same_lie_is_worth_less_against_a_better_truth(self):
@@ -234,7 +233,7 @@ class TestWhatItWillNotDoWithATrap(unittest.TestCase):
     def test_it_does_not_set_a_trap_on_a_lie(self):
         # A trap polices what answers the claim, and the answer a lie invites is a
         # check — the one answer a trap cannot police.
-        with patch.object(powers, "pick", return_value="bluff"):
+        with patch.object(powers, "draw", return_value="bluff"):
             for seed in range(60):
                 random.seed(seed)
                 move = ConservativeDeceptiveAgent.determine_action(self._state(False),
@@ -245,7 +244,7 @@ class TestWhatItWillNotDoWithATrap(unittest.TestCase):
     def test_it_will_still_trap_a_claim_it_believes(self):
         # The rule is about the lie, not about traps.
         seen = False
-        with patch.object(powers, "pick", return_value="bet"):
+        with patch.object(powers, "draw", return_value="bet"):
             for seed in range(200):
                 random.seed(seed)
                 move = ConservativeDeceptiveAgent.determine_action(self._state(False),

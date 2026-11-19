@@ -29,6 +29,12 @@ def table(**kwargs):
                           **kwargs})
 
 
+def pick(seat, p_standing, success_of_bet, can_check, repeat, bet_mult, exponent, **kwargs):
+    """The arm a turn on `seat` would draw, from the prospects alone."""
+    return powers.draw(powers.arms(seat, ECONOMY_RULES, p_standing, success_of_bet, can_check, repeat,
+                                   bet_mult, **kwargs), exponent, can_check)
+
+
 def trapped_bet(player, set_id):
     event = bet(player, set_id)
     event["trapped"] = True
@@ -128,20 +134,15 @@ class TestSettingATrap(unittest.TestCase):
     def _trials(self, **kwargs):
         random.seed(0)
         seat = table(**kwargs.get("table", {}))
-        return [powers.set_trap(seat, ECONOMY_RULES,
-                                kwargs.get("p_own", 0.0), kwargs.get("p_generic", 1.0),
+        return [powers.set_trap(seat, ECONOMY_RULES, kwargs.get("p_generic", 1.0),
                                 kwargs.get("room", 1.0), appetite=1.0,
                                 committed=kwargs.get("committed", 0))
                 for _ in range(200)]
 
     def test_the_sweet_spot_traps_often(self):
-        # We think it is false, the table reads it as sound, and there is
-        # nothing plausible above for them to climb to.
+        # The table reads it as sound and there is nothing plausible above
+        # for them to climb to.
         self.assertGreater(sum(self._trials()), 100)
-
-    def test_a_claim_we_believe_is_not_worth_trapping(self):
-        # Repeating it would be safe, and repeating is their cheapest answer.
-        self.assertEqual(sum(self._trials(p_own=1.0)), 0)
 
     def test_a_claim_the_table_reads_as_weak_is_not_worth_trapping(self):
         # They challenge instead, which is the one answer a trap cannot police.
@@ -151,7 +152,7 @@ class TestSettingATrap(unittest.TestCase):
         self.assertEqual(sum(self._trials(room=0.0)), 0)
 
     def test_it_is_sampled_rather_than_thresholded(self):
-        self.assertEqual(set(self._trials(p_own=0.5, p_generic=0.6, room=0.6)), {True, False})
+        self.assertEqual(set(self._trials(p_generic=0.6, room=0.6)), {True, False})
 
     def test_a_trap_we_cannot_pay_for_is_refused(self):
         self.assertEqual(sum(self._trials(table={"amber": 0})), 0)
@@ -177,7 +178,7 @@ class TestFacingATrap(unittest.TestCase):
     def _shares(self, standing, trials=400):
         random.seed(1)
         t = table(standing=standing)
-        picks = [powers.pick(t, ECONOMY_RULES, 0.5, 0.5, True, True, 1.0, 1.0)
+        picks = [pick(t, 0.5, 0.5, True, powers.Repeat(0.5, state.price(t, "repeats"), False), 1.0, 1.0)
                  for _ in range(trials)]
         return {name: picks.count(name) / trials for name in ("check", "bet", "repeat")}
 
@@ -194,15 +195,14 @@ class TestFacingATrap(unittest.TestCase):
         def bet_share(trapped):
             random.seed(2)
             t = table(standing=state.Guess(5, False, "them", trapped))
-            picks = [powers.pick(t, ECONOMY_RULES, 0.5, 0.97, True, False, 1.0, 1.0)
-                     for _ in range(2000)]
+            picks = [pick(t, 0.5, 0.97, True, None, 1.0, 1.0) for _ in range(2000)]
             return picks.count("bet") / len(picks)
         self.assertLess(abs(bet_share(True) - bet_share(False)), 0.05)
 
 
 class TestAgentsEmitLegalTraps(unittest.TestCase):
 
-    def test_a_trap_is_a_bare_sub_action_on_a_bet(self):
+    def test_a_trap_is_a_bare_sub_action_on_a_claim(self):
         seen = False
         for agent in AGENTS:
             for seed in range(40):
@@ -213,7 +213,7 @@ class TestAgentsEmitLegalTraps(unittest.TestCase):
                 self.assertLessEqual(len(subs), 1)
                 if subs:
                     seen = True
-                    self.assertEqual(move["final_action"]["kind"], "bet")
+                    self.assertIn(move["final_action"]["kind"], ("bet", "repeat"))
                     self.assertNotIn("card_id", subs[0])
         self.assertTrue(seen, "no agent ever set a trap")
 

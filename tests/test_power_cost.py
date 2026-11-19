@@ -15,11 +15,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from unittest.mock import patch  # noqa: E402
 
 from conservative_deceptive_ai.agent import ConservativeDeceptiveAgent  # noqa: E402
-from shared.ai import powers  # noqa: E402
+from shared.ai import heuristic, powers  # noqa: E402
 from shared.rules import state  # noqa: E402
 from tests.fixtures_misplays import (  # noqa: E402
     ACE_IS_PUBLIC, BLUFF_IS_THE_MOVE, NOTHING_LEFT_TO_BLUFF_WITH)
-from tests.test_traps import ECONOMY_RULES, table  # noqa: E402
+from tests.test_traps import pick, table  # noqa: E402
 
 # A standing claim that already carries a joker, and a ladder where the joker
 # needed to re-make it costs more than the repeat that would inherit it.
@@ -56,8 +56,9 @@ class TestTheBetArmCarriesItsPrice(unittest.TestCase):
         random.seed(7)
         seat = table(**dict(dict(amber=58, prices=DEARER_JOKER,
                                  standing=state.Guess(5, True, "them", False)), **kwargs))
-        picks = [powers.pick(seat, ECONOMY_RULES, 0.7, 0.7, True, True, 1.0, 1.0,
-                             bet_spend=bet_spend)
+        repeat = powers.Repeat(0.7, state.price(seat, "repeats"), False)
+        # Both routes to the same claim take the same appetite, so only their prices differ.
+        picks = [pick(seat, 0.7, 0.7, True, repeat, 1.0, 4.0, bet_spend=bet_spend, repeat_mult=1.0)
                  for _ in range(trials)]
         return {name: picks.count(name) / trials for name in ("check", "bet", "repeat")}
 
@@ -84,8 +85,8 @@ class TestTheBetArmCarriesItsPrice(unittest.TestCase):
         # than the repeat still wins despite paying for a joker.
         random.seed(7)
         seat = table(amber=58, prices=DEARER_JOKER, standing=state.Guess(5, True, "them", False))
-        picks = [powers.pick(seat, ECONOMY_RULES, 0.3, 0.95, True, True, 1.0, 1.0, bet_spend=40)
-                 for _ in range(600)]
+        repeat = powers.Repeat(0.3, state.price(seat, "repeats"), False)
+        picks = [pick(seat, 0.3, 0.95, True, repeat, 1.0, 1.0, bet_spend=40) for _ in range(600)]
         self.assertGreater(picks.count("bet") / 600, picks.count("repeat") / 600)
 
 
@@ -96,26 +97,28 @@ class TestTheJokerDecisionAndItsPriceStayInStep(unittest.TestCase):
 
     def _run(self, game_state, seeds=6):
         seen = []
-        captured = {}
-        real_pick, real_load = powers.pick, powers.joker_load
+        loaded, spends = [], []
+        real_branch, real_arms = heuristic.branch, powers.arms
 
-        def pick_spy(*args, **kwargs):
-            captured["spend"] = kwargs.get("bet_spend")
-            return real_pick(*args, **kwargs)
+        def branch_spy(view, dials, load):
+            loaded.append(load)
+            return real_branch(view, dials, load)
 
-        def load_spy(*args, **kwargs):
-            captured["loaded"] = real_load(*args, **kwargs)
-            return captured["loaded"]
+        def arms_spy(*args, **kwargs):
+            spends.append(kwargs.get("bet_spend"))
+            return real_arms(*args, **kwargs)
 
-        with patch.object(powers, "pick", pick_spy),              patch.object(powers, "joker_load", load_spy):
+        # The turn's own branch is the first one drawn and its arms the last weighed:
+        # valuing an oracle weighs the decision after the verdict in between.
+        with patch.object(heuristic, "branch", branch_spy), patch.object(powers, "arms", arms_spy):
             for seed in range(seeds):
-                captured.clear()
+                loaded.clear()
+                spends.clear()
                 random.seed(seed)
                 ConservativeDeceptiveAgent.determine_action(game_state)
-                if "spend" in captured and "loaded" in captured:
+                if loaded and spends:
                     seat = state.read(game_state, game_state["cp_nickname"])
-                    seen.append((captured["spend"],
-                                 state.price(seat, "jokers") if captured["loaded"] else 0))
+                    seen.append((spends[-1], state.price(seat, "jokers") if loaded[0] else 0))
         return seen
 
     def test_the_arm_is_charged_for_exactly_what_was_staged(self):

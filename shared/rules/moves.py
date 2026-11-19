@@ -31,7 +31,7 @@ def check():
     return {"sub_actions": [], "final_action": {"kind": "check"}}
 
 
-def repeat(card_id=None, jokered=False, joker_card_id=None):
+def repeat(card_id=None, jokered=False, joker_card_id=None, trap=False):
     """`card_id` is the repeat card being spent, absent when the repeat is bought
     or free.
 
@@ -42,7 +42,14 @@ def repeat(card_id=None, jokered=False, joker_card_id=None):
     final = {"kind": "repeat"}
     if card_id is not None:
         final["card_id"] = int(card_id)
-    return {"sub_actions": _joker(jokered, joker_card_id), "final_action": final}
+    return {"sub_actions": _joker(jokered, joker_card_id) + _trap(trap), "final_action": final}
+
+
+def skip(card_id=None):
+    final = {"kind": "skip"}
+    if card_id is not None:
+        final["card_id"] = int(card_id)
+    return {"sub_actions": [], "final_action": final}
 
 
 def oracle(card_id=None):

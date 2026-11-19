@@ -1,8 +1,8 @@
+import importlib
 import os
 import sys
+import types
 import unittest
-from collections import namedtuple
-from itertools import combinations
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -10,21 +10,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from shared.rules import sets  # noqa: E402
 
 ENGINE_REPO = Path(os.environ.get("ENGINE_REPO", Path(__file__).resolve().parents[2] / "blef_game_engine"))
-ENGINE_PLAY = ENGINE_REPO / "api" / "play.py"
+ENGINE_SHARED = ENGINE_REPO / "api" / "shared"
 
 
-def _engine_decoder():
-    """The engine's own decoder, exec'd out of play.py.
-
-    Imported by source slice rather than as a module: play.py pulls in boto3 and
-    the engine's shared package at import time, none of which this needs.
-    """
-    source = ENGINE_PLAY.read_text(encoding="utf-8")
-    start = source.index("_SetLayout = namedtuple")
-    end = source.index("def check_high_card")
-    namespace = {"combinations": combinations, "namedtuple": namedtuple, "RuleValues": type("RuleValues", (), {"DECK_SIZE_DEFAULT": 24})}
-    exec(compile(source[start:end], str(ENGINE_PLAY), "exec"), namespace)
-    return namespace["get_set_details_from_action_id"]
+def engine_sets():
+    """The engine's own sets module. Its shared package is loaded under another
+    name, as this repo has a `shared` package of its own."""
+    package = types.ModuleType("engine_shared")
+    package.__path__ = [str(ENGINE_SHARED)]
+    sys.modules.setdefault("engine_shared", package)
+    return importlib.import_module("engine_shared.sets")
 
 
 class TestAnchors(unittest.TestCase):
@@ -71,12 +66,12 @@ class TestSeniority(unittest.TestCase):
         self.assertEqual(widths, {5})
 
 
-@unittest.skipUnless(ENGINE_PLAY.exists(), f"engine checkout not at {ENGINE_REPO}")
+@unittest.skipUnless((ENGINE_SHARED / "sets.py").exists(), f"engine checkout not at {ENGINE_REPO}")
 class TestAgreesWithEngine(unittest.TestCase):
     """The rule has one home, in the engine. This pins the copy to it."""
 
     def test_every_set_id_matches(self):
-        engine = _engine_decoder()
+        engine = engine_sets().get_set_details_from_action_id
         for deck_size in sets.DECK_SIZES:
             for action_id in range(sets.anchors(deck_size).check):
                 self.assertEqual(
@@ -86,7 +81,7 @@ class TestAgreesWithEngine(unittest.TestCase):
                 )
 
     def test_check_anchor_is_one_past_the_last_set(self):
-        engine = _engine_decoder()
+        engine = engine_sets().get_set_details_from_action_id
         for deck_size in sets.DECK_SIZES:
             check = sets.anchors(deck_size).check
             self.assertIsNotNone(engine(check - 1, deck_size))
