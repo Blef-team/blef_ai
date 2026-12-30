@@ -411,6 +411,21 @@ Every footprint metric drops **~5–7×**, proportional to the keyspace collapse
 
 ---
 
+## 5.13 Hands of 12 to 16 cards — the team games' setups
+
+**2v2.** Teammates see each other's cards, and adjacent teammates take one turn, so a team game of two sides is a 1v1 of pooled hands. The 66 two-player setups stop at 11 cards a hand; a side of two with six cards each holds 12. Ten setups were added, 12 cards against 1 to 10, on the V3.2x4 recipe (20M iterations, macros `value,difftruthy,bluff`, pruning −10/−12, penalty 0, min bet 27, and 65 for 10 against 12 as for 11 against 11): 1:16 to 5:58 hours each. At 23 and 24 cards nothing is trained: the highest set is at least 50% likely on any hand, and a lower bid only hands it to the opponent.
+
+| Check (2026-12-30) | Result |
+|---|---|
+| 11 against 11 retrained beside them, against the deployed one, 80,000 rounds | 49.9% ± 0.2 |
+| Each new setup against the 11-card strategy with the least connected card left out, 40,000 rounds | 51.9–52.6%, and 55.1% for 10 against 12 (±0.5) |
+| Against Dazhbog and against Veles, 4,000 rounds each | 52–60% and 52–56% (up to ±1.8) |
+| uint8 against full precision | 49.7–50.3% (±0.4) |
+
+**The partner's bids.** In 2v2 a side's previous bid is often the partner's, which her own strategy may never have made. Over about 49,000 of her turns beside Dazhbog, Veles and Porevit, none was a situation unseen in training; the 4–12% without a stored row were ones where she had learned to check. Exploitability was not measured: LBR takes days at these totals.
+
+**1v2.** The pair takes every lost round's card together, so its hand is even and reaches 16 against a lone player's 1 to 8. Fourteen more setups on the same recipe, 14 cards against 1 to 8 and 16 against 1 to 6, with min bet 65 at 22 cards in all: 1:25 to 6:32 hours each. The key keeps a hand's size in 4 bits, so 16 is stored as 0. Checked the same way: against the 11-card strategy with the least connected cards left out, 57–63% (±0.7); against Dazhbog 52–59% and against Veles 50–57% (up to ±1.9); uint8 against full precision 49.8–50.3%. The hand abstraction coarsens with size (about 820 effective opening groups for 11 cards against 8, 200 for 16 against 4), and from about 19 cards in all the opener's values stop extending the trend of 9 to 11 cards: the larger hand's edge shrinks again. Whether that is the game or the abstraction was not separated.
+
 ## 6. Evaluation instruments
 
 - **H2H** (`analysis/head_to_head.py`, `--monte-carlo`): 10k MC deals, variant payoff in [−1, +1], SE ≈ 0.01. The primary per-setup ranking signal. Reads `strategy.npz` directly, so it is identical across code versions.

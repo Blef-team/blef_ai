@@ -13,16 +13,23 @@ BET = 0
 
 
 def agent_state(state):
-    nickname = state["cp_nickname"]
+    """The move request as the strategies know it. Teammates see each other's cards
+    and answer for each other's guesses, so a side is one player with a pooled hand."""
+    side_of = {player["nickname"]: player["team"] or player["nickname"] for player in state["players"]}
+    n_cards = {}
+    for player in state["players"]:
+        side = side_of[player["nickname"]]
+        n_cards[side] = n_cards.get(side, 0) + int(player["n_cards"])
+    our_side = side_of[state["cp_nickname"]]
     return {
-        "cp_nickname": nickname,
-        "players": state["players"],
+        "cp_nickname": our_side,
+        "players": [{"nickname": side, "n_cards": n} for side, n in n_cards.items()],
         "history": [{"action_id": event["set_id"]}
                     for event in state["history"] if event["type"] == BET],
-        "hands": [{"nickname": nickname,
+        "hands": [{"nickname": our_side,
                    "hand": [{"value": card["rank"], "colour": card["suit"]}
-                            for card in hand["hand"]]}
-                  for hand in state["hands"] if hand["nickname"] == nickname],
+                            for hand in state["hands"] if side_of[hand["nickname"]] == our_side
+                            for card in hand["hand"]]}],
     }
 
 

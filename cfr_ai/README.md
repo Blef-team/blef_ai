@@ -75,7 +75,7 @@ We have considered:
 
 Memory, storage and computation constraints force us to heavily abstract information sets. Unabstracted, they would contain a list of our cards and the list of all moves that have been played in the given round.
 
-We train the AI separately for each sorted array of players' hand sizes (e.g. 3 cards vs 5 cards). There are 66 of those, which we call 'setups'.
+We train the AI separately for each sorted array of players' hand sizes (e.g. 3 cards vs 5 cards). There are 66 of those for hands of up to 11 cards, which we call 'setups', and 24 more for the team games: teammates see each other's cards, so a side plays as one player holding both hands, up to 12 cards in 2v2 (against 1 to 10) and up to 16 in 1v2 (14 against 1 to 8, 16 against 1 to 6). At 23 and 24 cards nothing is trained: the agent bids the highest set, or checks it.
 
 When a player has 11 cards, there are 10^6.7 possible hands. When we consider just the last three elements from the history, we have 10^6.0 combinations.
 
@@ -83,7 +83,7 @@ One cannot compute this algorithm with 10^11.7 information sets.
 
 Instead, our abstraction is designed to have a limit of around 5 million (10^6.7) infosets. This has the following benefits: 
 * it limits the memory consumption to around 4 GB;
-* it keeps each setup's served strategy small enough that all 66 fit comfortably inside a single Lambda container image; and
+* it keeps each setup's served strategy small enough that all 90 fit comfortably inside a single Lambda container image; and
 * each setup's strategy can be calibrated to a reasonable extent within hours of a single core.
 
 Measured full-retrain costs on the post-JIT trainer (see EXPERIMENTS.md): all 66 setups take **63.7 core-hours** at the V2.1 budget (10M/5M iterations) and **237 core-hours** at the deployed V3.2x4 budget (40M/20M) — roughly 8 to 30 hours wall on an 8-core box, with ~4 GB peak memory per training process. At on-demand cloud prices that is single-digit USD per full retrain. It can also be reasonably trained on a personal machine.
@@ -401,7 +401,7 @@ Using the game values noted down for each setup in the `summary_of_all_runs.csv`
 
 ## Deployment
 
-The AI is deployed as a single Lambda function backed by a container image stored in Amazon ECR. The image bundles `cfr_ai/` (code) and the 66 per-setup strategy payloads in the sparse-mmap layout described in [Strategy storage format](#strategy-storage-format).
+The AI is deployed as a single Lambda function backed by a container image stored in Amazon ECR. The image bundles `cfr_ai/` (code) and the per-setup strategy payloads (90 two-player, 176 three-player) in the sparse-mmap layout described in [Strategy storage format](#strategy-storage-format).
 
 `cfr_ai/agent.py:_get_strategy(hand_sizes)` loads the relevant strategy lazily on first use per warm container, caches it as a `FlatStrategyAgent` (defined in `strategy_io.py`), then resolves every subsequent call by `np.searchsorted` on the sorted-keys array. No numba on the agent path.
 

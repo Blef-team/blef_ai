@@ -93,7 +93,7 @@ def _traverse_jit_macros(
 
     hand_size = hand_sizes[active]
     abs_id = abs_ids[active, last_bet]
-    key = (hand_size
+    key = ((hand_size & 15)
            | (last_bet << LAST_BET_SHIFT)
            | (h_m1_id << H_M1_SHIFT)
            | (h_m2_id << H_M2_SHIFT)

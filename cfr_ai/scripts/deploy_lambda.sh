@@ -3,7 +3,7 @@
 # Build the cfr_ai Lambda container image and push it to ECR, then update
 # the Lambda function code. Modeled on nfsp_ai/scripts/deploy_lambda.sh.
 #
-# Bundles ALL 66 strategies (strategy.npz + strategy.abs.json) plus the
+# Bundles ALL 90 two-player strategies (strategy.npz + strategy.abs.json) plus the
 # Python package into one container image. The old dispatcher + 66-worker
 # Lambda topology is retired; one Lambda serves every (hand_size_a, hand_size_b).
 #
@@ -56,13 +56,13 @@ if ! command -v docker >/dev/null 2>&1; then
   exit 1
 fi
 
-# Sanity: 66 two-player + 176 directed three-player strategy.npz must be present.
-echo "[check] Verifying strategy.npz files (66 two-player + 176 three-player)..."
+# Sanity: 90 two-player + 176 directed three-player strategy.npz must be present.
+echo "[check] Verifying strategy.npz files (90 two-player + 176 three-player)..."
 N2P=$(ls "${CFR_DIR}"/outputs/*/strategy.npz 2>/dev/null | wc -l)
 N3P=$(ls "${CFR_DIR}"/p3/outputs/*/strategy.npz 2>/dev/null | wc -l)
-echo "[check] found ${N2P}/66 two-player, ${N3P}/176 three-player"
-if [[ "${N2P}" -ne 66 || "${N3P}" -ne 176 ]]; then
-  echo "[error] expected 66 two-player + 176 three-player strategy.npz; aborting" >&2
+echo "[check] found ${N2P}/90 two-player, ${N3P}/176 three-player"
+if [[ "${N2P}" -ne 90 || "${N3P}" -ne 176 ]]; then
+  echo "[error] expected 90 two-player + 176 three-player strategy.npz; aborting" >&2
   exit 1
 fi
 

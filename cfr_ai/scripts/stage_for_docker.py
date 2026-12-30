@@ -165,7 +165,7 @@ def main() -> int:
         f"total {total_bytes / 1e6:.1f} MB",
         flush=True,
     )
-    EXPECTED = 66 + 176  # 66 two-player + 176 directed three-player setups
+    EXPECTED = 90 + 176  # 90 two-player + 176 directed three-player setups
     if n_idx != EXPECTED or n_val != EXPECTED or n_meta != EXPECTED:
         print(
             f"[warn] expected {EXPECTED} strategies, got {n_idx} indices / {n_val} values "

@@ -39,6 +39,12 @@ _STRATEGY_CACHE_SIZE = int(os.environ.get("CFR_STRATEGY_CACHE_SIZE", "1"))
 _current_setup: Optional[Tuple[int, ...]] = None
 _current_strategy = None
 
+GREAT_STRAIGHT_FLUSH_SPADES = 87
+CHECK = 88
+# With this many of the 24 cards dealt to two sides the highest set is at least
+# as likely as not to exist, so no strategy is trained: bid it, or check it.
+TOP_SET_TOTAL = 23
+
 # Persistent per-setup strategy cache (each value is a FlatStrategyAgent, which
 # may carry macro masses/kinds). Size = CFR_STRATEGY_CACHE_SIZE (default 1 =
 # single-slot, low RAM for the Lambda). Evaluation harnesses that revisit many
@@ -113,7 +119,7 @@ def _ensure_loaded(hand_sizes: Tuple[int, ...]) -> None:
 
 def _compose_key(hand_size: int, last_bet: int,
                  h_m1_id: int, h_m2_id: int, abs_id: int) -> int:
-    return (hand_size
+    return ((hand_size & 15)
             | (last_bet << LAST_BET_SHIFT)
             | (h_m1_id << H_M1_SHIFT)
             | (h_m2_id << H_M2_SHIFT)
@@ -169,6 +175,8 @@ def determine_action(game_state):
     history = []
     if game_state.get("history"):
         history = [action["action_id"] for action in game_state.get("history")]
+    if len(hand_sizes) == 2 and sum(hand_sizes) >= TOP_SET_TOTAL:
+        return CHECK if GREAT_STRAIGHT_FLUSH_SPADES in history else GREAT_STRAIGHT_FLUSH_SPADES
     matching_hands = [
         hand for hand in game_state.get("hands", [])
         if hand.get("nickname") == agent_nickname

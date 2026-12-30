@@ -9,6 +9,7 @@ pulling in `numba` / `llvmlite` (which `cfr_ai/trainer.py` and
 
 Composite key layout (int64):
     [abs_id : 36][h_m2 : 8][h_m1 : 8][last_bet : 8][hand_size : 4]
+A hand of 16 cards is kept as 0, a size no hand has.
 """
 
 from typing import Dict, List, Tuple
